@@ -19,12 +19,11 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'clients.update');
     $loggedInUserId = (int)$userData['id'];
 
     // Only Admin and Sales can update clients
-    if (!in_array($userData['role'], ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can update clients.", 403);
-    }
 
     // Read JSON payload
     $json = file_get_contents("php://input");
@@ -42,6 +41,21 @@ try {
     }
     $clientId = (int)$data['id'];
     unset($data['id']); // Remove ID from the data array so it doesn't get updated as a column
+    if (array_key_exists('is_active', $data)) {
+        if (is_bool($data['is_active'])) $data['is_active'] = (int) $data['is_active'];
+        $state = $conn->prepare('SELECT is_active FROM clients WHERE id = ?');
+        $state->bind_param('i', $clientId);
+        $state->execute();
+        $current = $state->get_result()->fetch_assoc();
+        $state->close();
+        if (!$current) throw new Exception('Client not found.', 404);
+        if (!in_array((string) $data['is_active'], ['0', '1'], true)) throw new Exception('Invalid client status.', 422);
+        $statusPermission = (int) $data['is_active'] === 1 ? 'clients.activate' : 'clients.deactivate';
+        if (!appHasPermission($access, $statusPermission)) {
+            if (in_array((string) $data['is_active'], ['0', '1'], true) && (int) $data['is_active'] === (int) $current['is_active']) unset($data['is_active']);
+            else appRequirePermission($access, $statusPermission);
+        }
+    }
 
     // -------------------------------------------------------
     // 2. Whitelist & Validate Fields

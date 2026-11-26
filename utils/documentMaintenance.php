@@ -7,6 +7,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../includes/security.php';
 require_once __DIR__ . '/mailer.php';
 require_once __DIR__ . '/emailTemplates.php';
+require_once __DIR__ . '/documentBankAccounts.php';
 
 /**
  * Normalise actor metadata for audit logs and reminder records.
@@ -137,7 +138,7 @@ function fetchInvoiceForReminder(mysqli $conn, int $invoiceId): ?array
 {
     $stmt = $conn->prepare(
         "SELECT
-            i.id, i.invoice_number, i.due_date, i.currency, i.balance_due,
+            i.id, i.invoice_number, i.due_date, i.currency, i.balance_due, i.bank_details,
             i.status, i.reminder_count, i.last_reminder_at, i.next_reminder_at,
             c.company_name AS client_name, c.email AS client_email
          FROM invoices i
@@ -145,7 +146,7 @@ function fetchInvoiceForReminder(mysqli $conn, int $invoiceId): ?array
          WHERE i.id = ?
            AND i.status = 'overdue'
            AND i.balance_due > 0
-         LIMIT 1"
+         LIMIT 1 FOR UPDATE"
     );
     $stmt->bind_param('i', $invoiceId);
     $stmt->execute();
@@ -205,7 +206,16 @@ function recordInvoiceReminderAttempt(mysqli $conn, array $data): void
  *
  * @return array{status:string,message:string,invoice_id:int,stage:?int}
  */
-function sendInvoiceOverdueReminder(
+function sendInvoiceOverdueReminder(mysqli $conn, int $invoiceId, array $actor, bool $manual = false): array {
+    $conn->begin_transaction();
+    try {
+        $result = sendInvoiceOverdueReminderLocked($conn,$invoiceId,$actor,$manual);
+        $conn->commit();
+        return $result;
+    } catch (Throwable $e) { $conn->rollback(); throw $e; }
+}
+
+function sendInvoiceOverdueReminderLocked(
     mysqli $conn,
     int $invoiceId,
     array $actor,
@@ -322,6 +332,7 @@ function sendInvoiceOverdueReminder(
     $settingsResult = $conn->query('SELECT company_name, bank_name, account_name, account_number FROM company_settings LIMIT 1');
     $settings = $settingsResult ? $settingsResult->fetch_assoc() : [];
     $companyName = trim((string) ($settings['company_name'] ?? 'Otelex')) ?: 'Otelex';
+    $bank = readDocumentBank($invoice['bank_details']) ?? [];
 
     try {
         sendMail(
@@ -335,9 +346,9 @@ function sendInvoiceOverdueReminder(
                 'due_date' => $displayDueDate,
                 'days_overdue' => $daysOverdue,
                 'reminder_count' => $stage,
-                'bank_name' => (string) ($settings['bank_name'] ?? ''),
-                'account_name' => (string) ($settings['account_name'] ?? ''),
-                'account_number' => (string) ($settings['account_number'] ?? ''),
+                'bank_name' => (string) ($bank['bank_name'] ?? ''),
+                'account_name' => (string) ($bank['account_name'] ?? ''),
+                'account_number' => (string) ($bank['account_number'] ?? ''),
             ], $companyName),
             provider: $mailProvider
         );

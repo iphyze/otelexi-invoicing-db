@@ -17,10 +17,10 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'proformas.expire');
+    appRequirePermission($access, 'proformas.view_all');
 
-    if (($user['role'] ?? '') !== 'super_admin') {
-        throw new Exception('Only an administrator can run proforma expiration.', 403);
-    }
 
     $expiredCount = expireSentProformas($conn, [
         'id' => (int) $user['id'],

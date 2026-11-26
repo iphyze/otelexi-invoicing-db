@@ -19,9 +19,6 @@ try {
     $userId = (int) $user['id'];
     $role = (string) $user['role'];
 
-    if (!in_array($role, ['super_admin', 'admin', 'sales', 'accounting'], true)) {
-        throw new Exception('Unauthorized: You cannot view document email history.', 403);
-    }
 
     if (empty($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception('A valid document ID is required.', 400);
@@ -43,9 +40,9 @@ try {
         throw new Exception('A valid document type is required.', 400);
     }
 
-    if ($documentType === 'credit_note' && $role !== 'super_admin') {
-        throw new Exception('Unauthorized: Only the Super Admin can view credit note delivery history.', 403);
-    }
+    $module = ['quotation'=>'quotations', 'proforma'=>'proformas', 'invoice'=>'invoices', 'receipt'=>'receipts', 'credit_note'=>'credit_notes', 'delivery_note'=>'delivery_notes'][$documentType];
+    $access = appPermissionSnapshot($conn, $userId);
+    appRequirePermission($access, $module . '.email_history');
 
     $source = $sources[$documentType];
     $accessStatement = $conn->prepare(
@@ -63,8 +60,16 @@ try {
         throw new Exception('Document not found.', 404);
     }
 
-    if ($role === 'sales' && (int) $document['created_by'] !== $userId) {
-        throw new Exception('Unauthorized: You cannot view this document email history.', 403);
+    if (in_array($documentType, ['receipt', 'credit_note', 'delivery_note'], true)) {
+        // Table name is taken from the fixed server-side map, never user input.
+        $linked = $conn->prepare("SELECT i.created_by AS invoice_owner FROM {$source['table']} d JOIN invoices i ON i.id = d.invoice_id WHERE d.id = ?");
+        $linked->bind_param('i', $documentId);
+        $linked->execute();
+        $owner = $linked->get_result()->fetch_assoc();
+        $linked->close();
+        appRequireRecordScope($access, $module, (int) ($owner['invoice_owner'] ?? 0), $documentType === 'delivery_note' ? (int) $document['created_by'] : 0);
+    } else {
+        appRequireRecordScope($access, $module, (int) $document['created_by']);
     }
 
     $statement = $conn->prepare(

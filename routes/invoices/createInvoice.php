@@ -1,6 +1,7 @@
 <?php
 // routes/invoices/createInvoice.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
@@ -50,13 +51,12 @@ try {
     }
 
     $userData          = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'invoices.create');
     $loggedInUserId    = (int)$userData['id'];
     $loggedInUserRole  = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can create invoices.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Parse payload
@@ -320,6 +320,7 @@ try {
             throw new Exception("Failed to create invoice: " . $insertStmt->error, 500);
         }
         $newInvoiceId = $insertStmt->insert_id;
+        writeDocumentBank($conn, 'invoices', $newInvoiceId, $data, true);
         $insertStmt->close();
 
         // Insert items

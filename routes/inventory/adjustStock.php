@@ -19,7 +19,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN], 'Only a Super Admin or Admin can adjust stock.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'inventory.adjust_stock');
+
 
     $data = json_decode(file_get_contents('php://input'), true);
     if (!is_array($data)) {

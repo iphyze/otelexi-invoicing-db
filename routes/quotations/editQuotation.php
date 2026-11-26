@@ -1,6 +1,7 @@
 <?php
 // routes/quotations/updateQuotation.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 
 /**
@@ -20,14 +21,13 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'quotations.update');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
     // Only Admin and Sales can update quotations
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can update quotations.", 403);
-    }
 
     // Read JSON payload
     $json = file_get_contents("php://input");
@@ -49,12 +49,13 @@ try {
     // -------------------------------------------------------
     // 2. Verify Quotation Exists & Is Draft
     // -------------------------------------------------------
+    $conn->begin_transaction();
     $quotationCheck = $conn->prepare("
         SELECT q.*, c.company_name AS client_name, c.currency AS client_currency
         FROM quotations q
         JOIN clients c ON c.id = q.client_id
         WHERE q.id = ? 
-        LIMIT 1
+        LIMIT 1 FOR UPDATE
     ");
     $quotationCheck->bind_param("i", $quotationId);
     $quotationCheck->execute();
@@ -73,7 +74,7 @@ try {
     }
 
     // Sales can only edit their own
-    if ($loggedInUserRole === 'sales' && (int)$existingQuotation['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'quotations.view_all') && (int)$existingQuotation['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You can only edit your own quotations.", 403);
     }
 
@@ -326,7 +327,6 @@ try {
     // -------------------------------------------------------
     // 6. Execute Updates (Transaction)
     // -------------------------------------------------------
-    $conn->begin_transaction();
 
     try {
         // Update quotation header
@@ -421,6 +421,7 @@ try {
         }
         $logStmt->close();
 
+        if (array_key_exists('bank_account_id', $data)) writeDocumentBank($conn, 'quotations', $quotationId, $data);
         $conn->commit();
 
         // -------------------------------------------------------
@@ -446,6 +447,7 @@ try {
         throw $e;
     }
 } catch (Exception $e) {
+    $conn->rollback();
     error_log("Update Quotation Error: " . $e->getMessage());
     http_response_code($e->getCode() ?: 500);
     echo json_encode([

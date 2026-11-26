@@ -12,7 +12,9 @@ header('Content-Type: application/json; charset=utf-8');
 
 try {
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can access administration controls.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'administration.view');
+
 
     $roles = $conn->query(
         "SELECT role, COUNT(*) AS total, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active
@@ -36,18 +38,20 @@ try {
     )->fetch_assoc();
 
     $recent = [];
-    $recentResult = $conn->query(
-        "SELECT al.action, al.description, al.created_at, COALESCE(u.name, 'System') AS actor
-         FROM activity_log al LEFT JOIN users u ON u.id = al.user_id
-         WHERE al.action LIKE 'user.%'
-            OR al.action LIKE 'inventory.%'
-            OR al.action LIKE 'credit_note.%'
-            OR al.action LIKE 'refund.%'
-            OR al.action LIKE 'invoice.reversed%'
-         ORDER BY al.created_at DESC, al.id DESC LIMIT 8"
-    );
-    while ($row = $recentResult->fetch_assoc()) {
-        $recent[] = $row;
+    if (appHasPermission($access, 'audit_logs.view')) {
+        $recentResult = $conn->query(
+            "SELECT al.action, al.description, al.created_at, COALESCE(u.name, 'System') AS actor
+             FROM activity_log al LEFT JOIN users u ON u.id = al.user_id
+             WHERE al.action LIKE 'user.%'
+                OR al.action LIKE 'inventory.%'
+                OR al.action LIKE 'credit_note.%'
+                OR al.action LIKE 'refund.%'
+                OR al.action LIKE 'invoice.reversed%'
+             ORDER BY al.created_at DESC, al.id DESC LIMIT 8"
+        );
+        while ($row = $recentResult->fetch_assoc()) {
+            $recent[] = $row;
+        }
     }
 
     echo json_encode([
@@ -61,10 +65,10 @@ try {
             ],
             'recent_privileged_activity' => $recent,
             'role_policy' => [
-                'super_admin' => 'Full control including users, settings, audits, credit notes, refunds and reversals.',
-                'admin' => 'Daily operations, documents, inventory adjustments and payments; no ownership-level controls.',
-                'sales' => 'Clients, quotations, proformas and sales document preparation.',
-                'accounting' => 'Payments, receipts, stock history and reporting visibility.',
+                'super_admin' => 'Default full-access template; assigned permissions determine actual access.',
+                'admin' => 'Default operational template; assigned permissions determine actual access.',
+                'sales' => 'Default sales template; assigned permissions determine actual access.',
+                'accounting' => 'Default accounting template; assigned permissions determine actual access.',
             ],
         ],
     ]);

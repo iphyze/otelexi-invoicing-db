@@ -6,6 +6,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+
+
 require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
@@ -27,13 +30,12 @@ try {
     }
 
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'invoices.send');
     $userId = (int) $userData['id'];
     $role = (string) $userData['role'];
     $senderEmail = (string) $userData['email'];
 
-    if (!in_array($role, ['super_admin', 'admin', 'accounting'], true)) {
-        throw new Exception('Unauthorized: Only Admins or Accounting users can send invoices.', 403);
-    }
 
     if (empty($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception('A valid Invoice ID is required.', 400);
@@ -41,15 +43,16 @@ try {
 
     $invoiceId = (int) $_GET['id'];
 
+    $conn->begin_transaction();
     $stmt = $conn->prepare(
-        'SELECT i.id, i.invoice_number, i.issue_date, i.due_date, i.currency,
+        'SELECT i.id, i.invoice_number, i.created_by, i.issue_date, i.due_date, i.currency,
                 i.total_amount, i.balance_due, i.amount_paid, i.status,
-                i.payment_terms, i.notes, i.footer_text,
+                i.payment_terms, i.bank_details, i.notes, i.footer_text,
                 c.company_name AS client_name, c.email AS client_email
          FROM invoices i
          JOIN clients c ON c.id = i.client_id
          WHERE i.id = ?
-         LIMIT 1'
+         LIMIT 1 FOR UPDATE'
     );
     $stmt->bind_param('i', $invoiceId);
     $stmt->execute();
@@ -59,6 +62,7 @@ try {
     if (!$invoice) {
         throw new Exception('Invoice not found.', 404);
     }
+    appRequireRecordScope($access, 'invoices', (int) $invoice['created_by']);
 
     if ($invoice['status'] === 'draft') {
         throw new Exception('Cannot email a draft invoice. Please finalize it first.', 409);
@@ -88,6 +92,7 @@ try {
     $paymentTerms = paymentTermLabel($invoice['payment_terms']);
     $subject = "Invoice {$invoice['invoice_number']} from {$companyName}";
 
+    $bank = readDocumentBank($invoice['bank_details']) ?? [];
     $emailData = [
         'invoice_number' => (string) $invoice['invoice_number'],
         'client_name' => (string) $invoice['client_name'],
@@ -98,9 +103,9 @@ try {
         'payment_terms' => $paymentTerms,
         'notes' => (string) ($invoice['notes'] ?? ''),
         'footer_text' => emailHtml((string) ($invoice['footer_text'] ?? ($settings['legal_footer'] ?? ''))),
-        'bank_name' => (string) ($settings['bank_name'] ?? ''),
-        'account_name' => (string) ($settings['account_name'] ?? ''),
-        'account_number' => (string) ($settings['account_number'] ?? ''),
+        'bank_name' => (string) ($bank['bank_name'] ?? ''),
+        'account_name' => (string) ($bank['account_name'] ?? ''),
+        'account_number' => (string) ($bank['account_number'] ?? ''),
     ];
 
     $logData = [
@@ -129,6 +134,7 @@ try {
             'delivery_status' => 'failed',
             'failure_reason' => $mailError->getMessage(),
         ]);
+        $conn->commit(); // retain failed delivery audit while releasing the document lock
         throw $mailError;
     }
 
@@ -150,6 +156,7 @@ try {
     $activity->execute();
     $activity->close();
 
+    $conn->commit();
     http_response_code(200);
     echo json_encode([
         'status' => 'success',
@@ -160,5 +167,6 @@ try {
         ],
     ]);
 } catch (Throwable $error) {
+    $conn->rollback();
     respondDocumentEmailFailure($error, 'Send Invoice Error');
 }

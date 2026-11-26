@@ -19,12 +19,11 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'products.view_low_stock');
     $loggedInUserRole = $userData['role'];
 
     // Only Admin can view low stock alerts
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin'], true)) {
-        throw new Exception("Unauthorized: Only Super Admins or Admins can view low stock reports.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Gather & Sanitize Query Parameters

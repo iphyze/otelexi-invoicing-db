@@ -30,9 +30,8 @@ try {
     }
 
     $userData = authenticateUser();
-    if (!in_array($userData['role'], ['super_admin', 'admin', 'accounting'], true)) {
-        throw new Exception("Unauthorized: Admins and Accounting users only.", 403);
-    }
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'report_invoice_aging.view');
 
     $clientId = isset($_GET['client_id']) && is_numeric($_GET['client_id'])
         ? (int) $_GET['client_id']

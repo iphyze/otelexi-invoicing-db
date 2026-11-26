@@ -18,12 +18,11 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'clients.view');
     $loggedInUserRole = $userData['role'];
 
     // Only Admin, Sales, and Accounting can view client details
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales', 'accounting'])) {
-        throw new Exception("Unauthorized: You do not have permission to view this client", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Validate Client ID
@@ -67,32 +66,34 @@ try {
     // -------------------------------------------------------
     // 3. Fetch Associated Contact Persons
     // -------------------------------------------------------
-    $contactsQuery = "
-        SELECT 
-            id, name, email, phone, position, is_primary, created_at
-        FROM client_contacts 
-        WHERE client_id = ?
-        ORDER BY is_primary DESC, name ASC
-    ";
-
-    $contactsStmt = $conn->prepare($contactsQuery);
-    $contactsStmt->bind_param("i", $clientId);
-    $contactsStmt->execute();
-    $contactsResult = $contactsStmt->get_result();
-
     $contacts = [];
-    while ($contact = $contactsResult->fetch_assoc()) {
-        $contacts[] = [
-            "id"         => (int)$contact['id'],
-            "name"       => $contact['name'],
-            "email"      => $contact['email'],
-            "phone"      => $contact['phone'],
-            "position"   => $contact['position'],
-            "is_primary" => (int)$contact['is_primary'],
-            "created_at" => $contact['created_at']
-        ];
+    if (appHasPermission($access, 'client_contacts.view')) {
+        $contactsQuery = "
+            SELECT 
+                id, name, email, phone, position, is_primary, created_at
+            FROM client_contacts 
+            WHERE client_id = ?
+            ORDER BY is_primary DESC, name ASC
+        ";
+
+        $contactsStmt = $conn->prepare($contactsQuery);
+        $contactsStmt->bind_param("i", $clientId);
+        $contactsStmt->execute();
+        $contactsResult = $contactsStmt->get_result();
+
+        while ($contact = $contactsResult->fetch_assoc()) {
+            $contacts[] = [
+                "id"         => (int)$contact['id'],
+                "name"       => $contact['name'],
+                "email"      => $contact['email'],
+                "phone"      => $contact['phone'],
+                "position"   => $contact['position'],
+                "is_primary" => (int)$contact['is_primary'],
+                "created_at" => $contact['created_at']
+            ];
+        }
+        $contactsStmt->close();
     }
-    $contactsStmt->close();
 
     // -------------------------------------------------------
     // 4. Combine and Return Response

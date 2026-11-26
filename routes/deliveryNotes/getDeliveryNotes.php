@@ -17,10 +17,11 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'delivery_notes.view');
     $userId = (int) $user['id'];
     $role = (string) $user['role'];
 
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_SALES, ROLE_ACCOUNTING], 'Unauthorized: You do not have permission to view delivery notes.');
 
     $search = trim((string) ($_GET['search'] ?? ''));
     $status = strtolower(trim((string) ($_GET['status'] ?? '')));
@@ -49,7 +50,7 @@ try {
     $params = [];
     $types = '';
 
-    if ($role === ROLE_SALES) {
+    if (!appHasPermission($access, 'delivery_notes.view_all')) {
         $baseQuery .= ' AND (dn.created_by = ? OR i.created_by = ?)';
         $params[] = $userId;
         $params[] = $userId;

@@ -18,12 +18,11 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'receipts.view');
     $userId = (int) $user['id'];
     $role = (string) $user['role'];
 
-    if (!in_array($role, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING, ROLE_SALES], true)) {
-        throw new Exception('Unauthorized: You cannot view receipts.', 403);
-    }
 
     if (empty($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception('A valid Receipt ID is required.', 400);
@@ -34,7 +33,7 @@ try {
         throw new Exception('Receipt not found.', 404);
     }
 
-    if ($role === 'sales') {
+    if (!appHasPermission($access, 'receipts.view_all')) {
         $invoiceStatement = $conn->prepare('SELECT created_by FROM invoices WHERE id = ? LIMIT 1');
         $invoiceId = (int) $receipt['invoice_id'];
         $invoiceStatement->bind_param('i', $invoiceId);

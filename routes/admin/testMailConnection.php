@@ -16,7 +16,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can test the mail connection.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'mail_diagnostics.test_connection');
+
 
     $result = testMailTransportConnection();
 

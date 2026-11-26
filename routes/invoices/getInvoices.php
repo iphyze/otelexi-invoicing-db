@@ -26,13 +26,12 @@ try {
     }
 
     $userData         = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'invoices.view');
     $loggedInUserId   = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
 
     // Accounting can view all; Sales sees own only
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales', 'accounting'])) {
-        throw new Exception("Unauthorized: You do not have permission to view invoices.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Query parameters
@@ -67,7 +66,7 @@ try {
     $types  = "";
 
     // Sales sees only their own
-    if ($loggedInUserRole === 'sales') {
+    if (!appHasPermission($access, 'invoices.view_all')) {
         $baseQuery .= " AND i.created_by = ?";
         $params[]   = $loggedInUserId;
         $types     .= "i";

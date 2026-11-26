@@ -1,6 +1,7 @@
 <?php
 // routes/quotations/convertToProforma.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
@@ -22,14 +23,13 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'quotations.convert_proforma');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
     // Only Admin and Sales can convert quotations
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can convert quotations.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Validate Quotation ID
@@ -84,7 +84,7 @@ try {
     }
 
     // Sales can only convert their own
-    if ($loggedInUserRole === 'sales' && (int)$quotation['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'quotations.view_all') && (int)$quotation['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You can only convert your own quotations.", 403);
     }
 
@@ -267,7 +267,7 @@ try {
         // Lock the source quotation so two conversion requests cannot create
         // multiple downstream documents from the same quotation.
         $sourceLockStmt = $conn->prepare("
-            SELECT status, created_by, expiry_date
+            SELECT bank_details, status, created_by, expiry_date
             FROM quotations
             WHERE id = ?
             FOR UPDATE
@@ -334,7 +334,7 @@ try {
 
         $sourceStatus = $lockedQuotation['status'];
 
-        if ($loggedInUserRole === 'sales' && (int)$lockedQuotation['created_by'] !== $loggedInUserId) {
+        if (!appHasPermission($access, 'quotations.view_all') && (int)$lockedQuotation['created_by'] !== $loggedInUserId) {
             throw new Exception("Unauthorized: You can only convert your own quotations.", 403);
         }
 
@@ -424,6 +424,7 @@ try {
         }
 
         $newProformaId = $insertStmt->insert_id;
+        writeDocumentBank($conn, 'proforma_invoices', $newProformaId, $data, false, $lockedQuotation);
         $insertStmt->close();
 
         // -------------------------------------------------------

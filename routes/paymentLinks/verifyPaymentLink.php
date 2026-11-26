@@ -17,7 +17,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING], 'Only Super Admin, Admin or Accounting users can verify payment links.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'payment_links.verify');
+
 
     $id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     if ($id < 1) {
@@ -28,6 +30,7 @@ try {
     if (!$link) {
         throw new Exception('Payment link not found.', 404);
     }
+    appRequireRecordScope($access, 'payment_links', (int) $link['invoice_created_by']);
     if ((string) $link['provider'] !== 'paystack') {
         throw new Exception('Only Paystack payment links require gateway verification.', 409);
     }

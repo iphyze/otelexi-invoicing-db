@@ -18,7 +18,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING], 'Only Super Admin, Admin or Accounting users can revoke customer portal links.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'customer_portal.revoke');
+
 
     $id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     if ($id < 1) {
@@ -29,6 +31,7 @@ try {
     if (!$link) {
         throw new Exception('Customer portal link not found.', 404);
     }
+    appRequireInvoiceScope($conn, $access, 'customer_portal', (int) $link['invoice_id']);
 
     if ((string) $link['status'] === 'revoked') {
         throw new Exception('This customer portal link has already been revoked.', 409);

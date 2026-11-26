@@ -16,7 +16,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can test mail providers.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'mail_settings.test_provider');
+
 
     $data = json_decode(file_get_contents('php://input'), true);
     if (!is_array($data)) {

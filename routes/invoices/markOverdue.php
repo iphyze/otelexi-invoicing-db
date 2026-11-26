@@ -17,10 +17,11 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'invoices.mark_overdue');
+    appRequirePermission($access, 'invoices.view_all');
+    appRequirePermission($access, 'invoices.send_reminder');
 
-    if (($user['role'] ?? '') !== 'super_admin') {
-        throw new Exception('Only an administrator can run overdue processing.', 403);
-    }
 
     $actor = [
         'id' => (int) $user['id'],

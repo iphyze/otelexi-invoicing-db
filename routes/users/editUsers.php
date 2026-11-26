@@ -4,6 +4,7 @@ require 'vendor/autoload.php';
 require_once 'includes/connection.php';
 require_once 'includes/authMiddleware.php';
 require_once 'includes/roles.php';
+require_once 'includes/userPermissionAdmin.php';
 
 use Respect\Validation\Validator as v;
 
@@ -18,6 +19,8 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'users.update');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserEmail = $userData['email'];
 
@@ -35,13 +38,17 @@ try {
 
     // Administrative user editing is privileged. Personal password changes use /users/update,
     // which verifies the user's current password.
-    requireRole($userData, [ROLE_SUPER_ADMIN], 'Only the Super Admin can modify user accounts.');
+
     enforceSensitiveActionRateLimit($conn, 'admin_user_edit', $loggedInUserId);
 
     // Keep privileged account changes atomic and lock the target while checking
     // Super Admin continuity.
     $conn->begin_transaction();
     $transactionStarted = true;
+    lockPermissionAdministration($conn);
+    $actor = requirePermissionAdministrator($conn, $loggedInUserId, 'users.update');
+    $selection = validateUserPermissionSelection($data, array_column(userPermissionCatalogue($conn), 'permission_key'));
+    if ($selection !== null) appRequirePermission($actor, 'users.assign_permissions');
 
     /**
      * Check if target user exists
@@ -55,6 +62,11 @@ try {
     if (!$existingUser) {
         throw new Exception("User not found.", 404);
     }
+
+    $beforePermissions = userPermissionState($conn, $targetUserId, $existingUser['role']);
+    assertDelegablePermissions($actor, $beforePermissions['permissions']);
+    assertCurrentPermissionRevision($data, $existingUser['role'], $beforePermissions,
+        $selection !== null || (isset($data['role']) && $data['role'] !== $existingUser['role']));
 
     /**
      * Build dynamic update fields
@@ -94,7 +106,7 @@ try {
         $updateFields[] = "email = ?";
         $params[] = $email;
         $types .= "s";
-        $invalidatesSessions = true;
+        $invalidatesSessions = $invalidatesSessions || $email !== $existingUser['email'];
     }
 
     // Password (optional)
@@ -115,15 +127,12 @@ try {
         if (!in_array($data['role'], $allowedRoles, true)) {
             throw new Exception("Invalid role. Allowed: super_admin, admin, sales, accounting", 400);
         }
-        if ($targetUserId === $loggedInUserId && $data['role'] !== ROLE_SUPER_ADMIN) {
-            throw new Exception('You cannot remove your own Super Admin role.', 409);
-        }
-        assertSuperAdminContinuity($conn, $existingUser, (string) $data['role'], null, false);
+        if ($data['role'] !== $existingUser['role']) appRequirePermission($actor, 'users.assign_permissions');
 
         $updateFields[] = "role = ?";
         $params[] = $data['role'];
         $types .= "s";
-        $invalidatesSessions = true;
+        // Role is a template/label. Permission and role changes take effect without logout.
     }
 
     // is_active status (Admin only)
@@ -135,15 +144,17 @@ try {
         if ($targetUserId === $loggedInUserId && $newActive === 0) {
             throw new Exception('You cannot deactivate your own account.', 409);
         }
-        assertSuperAdminContinuity($conn, $existingUser, null, $newActive, false);
+        if ($newActive !== (int) $existingUser['is_active']) {
+            appRequirePermission($actor, $newActive === 1 ? 'users.activate' : 'users.deactivate');
+        }
 
         $updateFields[] = "is_active = ?";
         $params[] = $newActive;
         $types .= "i";
-        $invalidatesSessions = true;
+        $invalidatesSessions = $invalidatesSessions || $newActive !== (int)$existingUser['is_active'];
     }
 
-    if (empty($updateFields)) {
+    if (empty($updateFields) && $selection === null) {
         throw new Exception("No valid fields provided for update", 400);
     }
 
@@ -154,20 +165,30 @@ try {
     /**
      * Execute update
      */
-    $sql = "UPDATE users SET " . implode(", ", $updateFields) . " WHERE id = ?";
-    $params[] = $targetUserId;
-    $types .= "i";
+    if ($updateFields) {
+        $sql = "UPDATE users SET " . implode(", ", $updateFields) . " WHERE id = ?";
+        $params[] = $targetUserId;
+        $types .= "i";
 
-    $updateStmt = $conn->prepare($sql);
-    if (!$updateStmt) {
-        throw new Exception("Failed to prepare update query: " . $conn->error, 500);
-    }
+        $updateStmt = $conn->prepare($sql);
+        if (!$updateStmt) {
+            throw new Exception("Failed to prepare update query: " . $conn->error, 500);
+        }
 
-    $updateStmt->bind_param($types, ...$params);
-    if (!$updateStmt->execute()) {
-        throw new Exception("Update failed: " . $updateStmt->error, 500);
+        $updateStmt->bind_param($types, ...$params);
+        if (!$updateStmt->execute()) {
+            throw new Exception("Update failed: " . $updateStmt->error, 500);
+        }
+        $updateStmt->close();
     }
-    $updateStmt->close();
+    if ($selection !== null && ($selection['source'] !== $beforePermissions['source']
+        || ($selection['source'] === 'custom' && $selection['permissions'] !== $beforePermissions['permissions']))) {
+        writeUserPermissionSelection($conn, $targetUserId, $loggedInUserId, $selection);
+    }
+    $afterPermissions = userPermissionState($conn, $targetUserId, $data['role'] ?? $existingUser['role']);
+    assertDelegablePermissions($actor, $afterPermissions['permissions']);
+    assertUnrestrictedSuperAdminRemains($conn);
+    auditUserPermissionChange($conn, $loggedInUserId, $targetUserId, $beforePermissions + ['role' => $existingUser['role']], $afterPermissions + ['role' => $data['role'] ?? $existingUser['role']]);
 
     if ($invalidatesSessions) {
         revokeRefreshTokensForUser($conn, $targetUserId);
@@ -187,7 +208,7 @@ try {
     $ipAddress   = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
 
     $logStmt->bind_param("ississ", $loggedInUserId, $action, $modelType, $targetUserId, $description, $ipAddress);
-    $logStmt->execute();
+    if (!$logStmt->execute()) throw new RuntimeException("User update audit failed.");
     $logStmt->close();
 
     /**
@@ -203,6 +224,7 @@ try {
     $updatedData = $fetchStmt->get_result()->fetch_assoc();
     $fetchStmt->close();
 
+    $updatedData['permission_state'] = $afterPermissions;
     $conn->commit();
     $transactionStarted = false;
 
@@ -213,7 +235,7 @@ try {
         "data"    => $updatedData
     ]);
 
-} catch (Exception $e) {
+} catch (Throwable $e) {
     if ($transactionStarted) {
         $conn->rollback();
     }

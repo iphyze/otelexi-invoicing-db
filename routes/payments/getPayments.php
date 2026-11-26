@@ -27,12 +27,11 @@ try {
     }
 
     $userData         = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'payments.view');
     $loggedInUserId   = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'accounting', 'sales'])) {
-        throw new Exception("Unauthorized: You do not have permission to view payments.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Query parameters
@@ -69,7 +68,7 @@ try {
     $types  = "";
 
     // Sales only sees payments tied to their own invoices
-    if ($loggedInUserRole === 'sales') {
+    if (!appHasPermission($access, 'payments.view_all')) {
         $baseQuery .= " AND i.created_by = ?";
         $params[]   = $loggedInUserId;
         $types     .= "i";
@@ -133,7 +132,7 @@ try {
             p.amount, p.payment_date, p.payment_method,
             p.reference, p.notes, p.created_at,
             u.name AS recorded_by_name,
-            i.invoice_number, i.total_amount AS invoice_total,
+            i.invoice_number, i.created_by AS invoice_created_by, i.total_amount AS invoice_total,
             i.amount_paid AS invoice_amount_paid,
             i.balance_due AS invoice_balance_due,
             i.currency, i.status AS invoice_status,
@@ -176,7 +175,7 @@ try {
             "recorded_by"          => (int)$row['recorded_by'],
             "recorded_by_name"     => $row['recorded_by_name'],
             "created_at"           => $row['created_at'],
-            "receipt"              => $row['receipt_id'] ? [
+            "receipt"              => $row['receipt_id'] && appHasRecordPermission($access, 'receipts.view', 'receipts.view_all', (int) $row['invoice_created_by']) ? [
                 "id"             => (int) $row['receipt_id'],
                 "receipt_number" => $row['receipt_number'],
                 "issued_at"      => $row['issued_at']

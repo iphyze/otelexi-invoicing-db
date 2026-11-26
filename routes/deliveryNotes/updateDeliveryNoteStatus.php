@@ -19,11 +19,12 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+
     $userId = (int) $user['id'];
     $role = (string) $user['role'];
     $email = (string) $user['email'];
 
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_SALES], 'Unauthorized: You cannot update delivery notes.');
 
     if (empty($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception('A valid delivery note ID is required.', 400);
@@ -39,6 +40,7 @@ try {
     if (!in_array($newStatus, ['dispatched', 'delivered', 'cancelled'], true)) {
         throw new Exception('Status must be dispatched, delivered or cancelled.', 422);
     }
+    appRequirePermission($access, $newStatus === 'cancelled' ? 'delivery_notes.cancel' : 'delivery_notes.update_status');
 
     $stmt = $conn->prepare(
         'SELECT dn.id, dn.delivery_note_number, dn.status, dn.created_by, dn.invoice_id,
@@ -58,7 +60,7 @@ try {
         throw new Exception('Delivery note not found.', 404);
     }
 
-    if ($role === ROLE_SALES && (int) $note['invoice_created_by'] !== $userId && (int) $note['created_by'] !== $userId) {
+    if (!appHasPermission($access, 'delivery_notes.view_all') && (int) $note['invoice_created_by'] !== $userId && (int) $note['created_by'] !== $userId) {
         throw new Exception('Unauthorized: You cannot update this delivery note.', 403);
     }
 
@@ -116,9 +118,6 @@ try {
                 $update->bind_param('ssi', $receiverName, $notes, $deliveryNoteId);
             }
         } else {
-            if (!in_array($role, [ROLE_SUPER_ADMIN, ROLE_ADMIN], true)) {
-                throw new Exception('Unauthorized: Only Admins can cancel delivery notes.', 403);
-            }
             $update = $conn->prepare(
                 'UPDATE delivery_notes
                  SET status = "cancelled", cancelled_at = NOW(), notes = COALESCE(?, notes)

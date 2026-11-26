@@ -19,13 +19,12 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'quotations.view');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
 
     // Only Admin and Sales can view quotations
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: You do not have permission to view quotations", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Gather & Sanitize Query Parameters
@@ -67,7 +66,7 @@ try {
     $types  = "";
 
     // Sales can only see their own quotations
-    if ($loggedInUserRole === 'sales') {
+    if (!appHasPermission($access, 'quotations.view_all')) {
         $baseQuery .= " AND q.created_by = ?";
         $params[] = $loggedInUserId;
         $types .= "i";

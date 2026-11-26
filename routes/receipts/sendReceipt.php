@@ -27,13 +27,12 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'receipts.send');
     $userId = (int) $user['id'];
     $role = (string) $user['role'];
     $senderEmail = (string) $user['email'];
 
-    if (!in_array($role, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING], true)) {
-        throw new Exception('Unauthorized: Only Admins or Accounting users can send receipts.', 403);
-    }
 
     if (empty($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception('A valid Receipt ID is required.', 400);
@@ -44,6 +43,7 @@ try {
     if (!$receipt) {
         throw new Exception('Receipt not found.', 404);
     }
+    appRequireInvoiceScope($conn, $access, 'receipts', (int) $receipt['invoice_id']);
 
     $recipientEmail = strtolower(trim((string) ($_POST['recipient_email'] ?? $receipt['client_email'] ?? '')));
     if (!filter_var($recipientEmail, FILTER_VALIDATE_EMAIL)) {

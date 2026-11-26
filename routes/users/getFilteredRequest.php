@@ -13,12 +13,11 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'users.view');
     $loggedInUserRole = $userData['role'];
 
     // Only Admin allowed
-    if ($loggedInUserRole !== 'super_admin') {
-        throw new Exception("Unauthorized: Only the Super Admin can access this resource", 403);
-    }
 
     // Pagination setup (optional, with defaults)
     $limit = isset($_GET['limit']) ? max(1, min(500, (int) $_GET['limit'])) : 20;

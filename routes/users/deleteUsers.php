@@ -4,6 +4,7 @@ require 'vendor/autoload.php';
 require_once 'includes/connection.php';
 require_once 'includes/authMiddleware.php';
 require_once 'includes/roles.php';
+require_once 'includes/userPermissionAdmin.php';
 
 header('Content-Type: application/json');
 date_default_timezone_set('Africa/Lagos');
@@ -15,11 +16,12 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'users.delete');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
-    requireRole($userData, [ROLE_SUPER_ADMIN], 'Only the Super Admin can delete users.');
     enforceSensitiveActionRateLimit($conn, 'admin_user_delete', $loggedInUserId);
 
     // Decode request body
@@ -40,8 +42,9 @@ try {
     $conn->begin_transaction();
 
     try {
-        // Lock/check administrative continuity inside the same mutation transaction.
-        assertBulkSuperAdminContinuity($conn, $userIds);
+        lockPermissionAdministration($conn);
+        $actor = requirePermissionAdministrator($conn, $loggedInUserId, 'users.delete');
+        foreach ($userIds as $targetId) assertManageableUser($conn, $actor, $targetId);
         /**
          * Hard delete users
          */
@@ -91,6 +94,7 @@ try {
 
         $logStmt->close();
 
+        assertUnrestrictedSuperAdminRemains($conn);
         // Commit transaction
         $conn->commit();
 
@@ -100,12 +104,12 @@ try {
             "message" => "User account(s) permanently deleted."
         ]);
 
-    } catch (Exception $e) {
+    } catch (Throwable $e) {
         $conn->rollback();
         throw $e;
     }
 
-} catch (Exception $e) {
+} catch (Throwable $e) {
     error_log("Delete User Error: " . $e->getMessage());
     $code = (int) $e->getCode();
     $code = ($code >= 400 && $code < 500) ? $code : 500;

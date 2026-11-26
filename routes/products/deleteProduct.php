@@ -24,14 +24,13 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'products.delete');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
     // Only Admin allowed to permanently delete products
-    if ($loggedInUserRole !== 'super_admin') {
-        throw new Exception("Unauthorized: Only the Super Admin can access this resource", 403);
-    }
 
     // Decode request body
     $data = json_decode(file_get_contents("php://input"), true);

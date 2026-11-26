@@ -18,7 +18,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can reverse finalised invoices.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'invoices.reverse');
+
 
     $invoiceId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     $data = json_decode(file_get_contents('php://input'), true);
@@ -34,7 +36,7 @@ try {
     $conn->begin_transaction();
     try {
         $invoiceStmt = $conn->prepare(
-            'SELECT i.id, i.invoice_number, i.status, i.stock_deducted,
+            'SELECT i.id, i.invoice_number, i.created_by, i.status, i.stock_deducted,
                     i.amount_paid, i.credited_amount, i.refunded_amount,
                     c.company_name AS client_name
              FROM invoices i
@@ -49,6 +51,7 @@ try {
         if (!$invoice) {
             throw new Exception('Invoice not found.', 404);
         }
+        appRequireRecordScope($access, 'invoices', (int) $invoice['created_by']);
         if (!in_array($invoice['status'], ['sent', 'overdue'], true)) {
             throw new Exception('Only an unpaid finalised invoice can be reversed. Use credit notes and refunds for settled invoices.', 409);
         }

@@ -19,14 +19,13 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'client_contacts.update');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
     // Only Admin and Sales can update contacts
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can update client contacts.", 403);
-    }
 
     // Read JSON payload
     $json = file_get_contents("php://input");

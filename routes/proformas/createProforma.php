@@ -1,6 +1,7 @@
 <?php
 // routes/proformas/createProforma.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
@@ -48,13 +49,12 @@ try {
 
     // Authenticate user
     $userData          = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'proformas.create');
     $loggedInUserId    = (int)$userData['id'];
     $loggedInUserRole  = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can create proforma invoices.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Parse & validate payload
@@ -308,6 +308,7 @@ try {
             throw new Exception("Failed to create proforma invoice: " . $insertStmt->error, 500);
         }
         $newProformaId = $insertStmt->insert_id;
+        writeDocumentBank($conn, 'proforma_invoices', $newProformaId, $data, true);
         $insertStmt->close();
 
         // Insert items

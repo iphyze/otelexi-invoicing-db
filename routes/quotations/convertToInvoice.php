@@ -1,6 +1,7 @@
 <?php
 // routes/quotations/convertToInvoice.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
@@ -24,14 +25,13 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'quotations.convert_invoice');
     $loggedInUserId   = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
     // Only Admin and Sales can convert quotations to invoices
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can convert quotations to invoices.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Validate Quotation ID
@@ -84,7 +84,7 @@ try {
         throw new Exception("This quotation has expired and cannot be converted.", 409);
     }
 
-    if ($loggedInUserRole === 'sales' && (int)$quotation['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'quotations.view_all') && (int)$quotation['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You can only convert your own quotations.", 403);
     }
 
@@ -276,7 +276,7 @@ try {
         // Lock the source quotation so concurrent conversion requests cannot
         // create multiple proformas/invoices from the same quotation.
         $sourceLockStmt = $conn->prepare("
-            SELECT status, created_by, expiry_date
+            SELECT bank_details, status, created_by, expiry_date
             FROM quotations
             WHERE id = ?
             FOR UPDATE
@@ -341,7 +341,7 @@ try {
 
         $sourceStatus = $lockedQuotation['status'];
 
-        if ($loggedInUserRole === 'sales' && (int)$lockedQuotation['created_by'] !== $loggedInUserId) {
+        if (!appHasPermission($access, 'quotations.view_all') && (int)$lockedQuotation['created_by'] !== $loggedInUserId) {
             throw new Exception("Unauthorized: You can only convert your own quotations.", 403);
         }
 
@@ -442,6 +442,7 @@ try {
         }
 
         $newInvoiceId = $insertStmt->insert_id;
+        writeDocumentBank($conn, 'invoices', $newInvoiceId, $data, false, $lockedQuotation);
         $insertStmt->close();
 
         // -------------------------------------------------------

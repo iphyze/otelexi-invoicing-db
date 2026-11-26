@@ -6,6 +6,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+
+
 require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
@@ -27,13 +30,12 @@ try {
     }
 
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'proformas.send');
     $userId = (int) $userData['id'];
     $role = (string) $userData['role'];
     $senderEmail = (string) $userData['email'];
 
-    if (!in_array($role, ['super_admin', 'admin', 'sales'], true)) {
-        throw new Exception('Unauthorized: Only Admins or Sales staff can send proformas.', 403);
-    }
 
     if (empty($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception('A valid Proforma ID is required.', 400);
@@ -41,14 +43,15 @@ try {
 
     $proformaId = (int) $_GET['id'];
 
+    $conn->begin_transaction();
     $stmt = $conn->prepare(
         'SELECT p.id, p.proforma_number, p.created_by, p.issue_date, p.expiry_date,
-                p.currency, p.total_amount, p.status, p.notes,
+                p.currency, p.total_amount, p.status, p.bank_details, p.notes,
                 c.company_name AS client_name, c.email AS client_email
          FROM proforma_invoices p
          JOIN clients c ON c.id = p.client_id
          WHERE p.id = ?
-         LIMIT 1'
+         LIMIT 1 FOR UPDATE'
     );
     $stmt->bind_param('i', $proformaId);
     $stmt->execute();
@@ -59,7 +62,7 @@ try {
         throw new Exception('Proforma invoice not found.', 404);
     }
 
-    if ($role === 'sales' && (int) $proforma['created_by'] !== $userId) {
+    if (!appHasPermission($access, 'proformas.view_all') && (int) $proforma['created_by'] !== $userId) {
         throw new Exception('Unauthorized: You can only send proformas you created.', 403);
     }
 
@@ -92,6 +95,7 @@ try {
         : 'N/A';
     $subject = "Proforma Invoice {$proforma['proforma_number']} from {$companyName}";
 
+    $bank = readDocumentBank($proforma['bank_details']) ?? [];
     $emailData = [
         'proforma_number' => (string) $proforma['proforma_number'],
         'client_name' => (string) $proforma['client_name'],
@@ -99,9 +103,9 @@ try {
         'issue_date' => $issueDate,
         'expiry_date' => $expiryDate,
         'notes' => (string) ($proforma['notes'] ?? ''),
-        'bank_name' => (string) ($settings['bank_name'] ?? ''),
-        'account_name' => (string) ($settings['account_name'] ?? ''),
-        'account_number' => (string) ($settings['account_number'] ?? ''),
+        'bank_name' => (string) ($bank['bank_name'] ?? ''),
+        'account_name' => (string) ($bank['account_name'] ?? ''),
+        'account_number' => (string) ($bank['account_number'] ?? ''),
     ];
 
     $logData = [
@@ -130,6 +134,7 @@ try {
             'delivery_status' => 'failed',
             'failure_reason' => $mailError->getMessage(),
         ]);
+        $conn->commit(); // retain failed delivery audit while releasing the document lock
         throw $mailError;
     }
 
@@ -173,6 +178,7 @@ try {
         'model_id' => $proformaId,
     ]);
 
+    $conn->commit();
     http_response_code(200);
     echo json_encode([
         'status' => 'success',
@@ -184,5 +190,6 @@ try {
         ],
     ]);
 } catch (Throwable $error) {
+    $conn->rollback();
     respondDocumentEmailFailure($error, 'Send Proforma Error');
 }

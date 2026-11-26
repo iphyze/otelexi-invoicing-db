@@ -18,12 +18,11 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'categories.view');
     $loggedInUserRole = $userData['role'];
 
     // Only Admin, Sales, and Accounting can view category details
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales', 'accounting'])) {
-        throw new Exception("Unauthorized: You do not have permission to view this category", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Validate Category ID

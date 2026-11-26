@@ -24,13 +24,12 @@ try {
     }
 
     $userData          = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'proformas.approve');
     $loggedInUserId    = (int)$userData['id'];
     $loggedInUserRole  = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can approve proforma invoices.", 403);
-    }
 
     if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception("A valid Proforma ID is required.", 400);
@@ -64,7 +63,7 @@ try {
     if ($proforma['expiry_date'] < date('Y-m-d')) {
         throw new Exception("This proforma has expired (expired on {$proforma['expiry_date']}). Please issue a new proforma.", 409);
     }
-    if ($loggedInUserRole === 'sales' && (int)$proforma['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'proformas.view_all') && (int)$proforma['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You can only approve your own proforma invoices.", 403);
     }
 

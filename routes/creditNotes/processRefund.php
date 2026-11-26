@@ -19,7 +19,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can process refunds.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'credit_notes.refund');
+
 
     $creditNoteId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     if ($creditNoteId < 1) {
@@ -68,6 +70,7 @@ try {
         if (!$note) {
             throw new Exception('Issued credit note not found.', 404);
         }
+        appRequireRecordScope($access, 'credit_notes', (int) $note['invoice_created_by']);
         if ($note['invoice_status'] === 'reversed') {
             throw new Exception('A reversed invoice cannot be refunded.', 409);
         }

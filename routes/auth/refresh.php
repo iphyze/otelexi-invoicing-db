@@ -35,6 +35,8 @@ try {
     $row = $stmt->get_result()->fetch_assoc();
     $stmt->close();
 
+    if ($row) assertExpectedAccount((int) $row['user_id']);
+
     $csrfToken = $_COOKIE[csrfCookieName()] ?? '';
     $isBaseValid = $row
         && $row['revoked_at'] === null

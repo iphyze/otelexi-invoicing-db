@@ -6,6 +6,7 @@ use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
 
 require_once __DIR__ . '/security.php';
+require_once __DIR__ . '/permissions.php';
 
 function unauthorized(
     string $message = 'Your session is invalid or has expired.',
@@ -60,6 +61,7 @@ function authenticateUser(bool $touchSession = false): array
         }
 
         $userId = (int) $decoded['id'];
+        assertExpectedAccount($userId);
         $stmt = $conn->prepare(
             'SELECT id, name, email, role, is_active, auth_version, last_login, created_at, updated_at FROM users WHERE id = ? LIMIT 1'
         );

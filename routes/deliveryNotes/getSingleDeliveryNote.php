@@ -17,10 +17,11 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'delivery_notes.view');
     $userId = (int) $user['id'];
     $role = (string) $user['role'];
 
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_SALES, ROLE_ACCOUNTING], 'Unauthorized: You do not have permission to view delivery notes.');
 
     if (empty($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception('A valid delivery note ID is required.', 400);
@@ -53,7 +54,7 @@ try {
         throw new Exception('Delivery note not found.', 404);
     }
 
-    if ($role === ROLE_SALES && (int) $note['invoice_created_by'] !== $userId && (int) $note['created_by'] !== $userId) {
+    if (!appHasPermission($access, 'delivery_notes.view_all') && (int) $note['invoice_created_by'] !== $userId && (int) $note['created_by'] !== $userId) {
         throw new Exception('Unauthorized: You cannot view this delivery note.', 403);
     }
 

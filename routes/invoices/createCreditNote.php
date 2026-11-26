@@ -19,11 +19,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole(
-        $user,
-        [ROLE_SUPER_ADMIN],
-        'Only the Super Admin can issue credit notes.'
-    );
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'credit_notes.create');
+
 
     $invoiceId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     if ($invoiceId < 1) {
@@ -65,6 +63,7 @@ try {
         if (!$invoice) {
             throw new Exception('Invoice not found.', 404);
         }
+        appRequireRecordScope($access, 'credit_notes', (int) $invoice['created_by']);
         if (in_array($invoice['status'], ['draft', 'cancelled', 'reversed'], true)) {
             throw new Exception('Credit notes can only be issued against a finalised active invoice.', 409);
         }

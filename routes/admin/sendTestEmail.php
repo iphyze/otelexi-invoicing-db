@@ -103,7 +103,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can send mail tests.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'mail_diagnostics.send_test');
+
 
     $recipient = strtolower(trim((string) ($_POST['recipient'] ?? '')));
     $subject = trim((string) ($_POST['subject'] ?? ''));

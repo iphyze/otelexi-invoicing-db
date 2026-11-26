@@ -30,14 +30,13 @@ try {
     }
 
     $userData          = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'invoices.finalize');
     $loggedInUserId    = (int)$userData['id'];
     $loggedInUserRole  = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
     // Admin only — stock deduction is a critical operation
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin'], true)) {
-        throw new Exception("Unauthorized: Only Super Admins or Admins can finalize invoices.", 403);
-    }
 
     if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception("A valid Invoice ID is required.", 400);
@@ -47,12 +46,13 @@ try {
     // -------------------------------------------------------
     // 1. Verify invoice exists and is draft
     // -------------------------------------------------------
+    $conn->begin_transaction();
     $checkStmt = $conn->prepare("
         SELECT i.*, c.company_name AS client_name
         FROM invoices i
         JOIN clients c ON c.id = i.client_id
         WHERE i.id = ?
-        LIMIT 1
+        LIMIT 1 FOR UPDATE
     ");
     $checkStmt->bind_param("i", $invoiceId);
     $checkStmt->execute();
@@ -60,6 +60,7 @@ try {
     $checkStmt->close();
 
     if (!$invoice) throw new Exception("Invoice not found.", 404);
+    appRequireRecordScope($access, 'invoices', (int) $invoice['created_by']);
 
     if ($invoice['status'] !== 'draft') {
         throw new Exception("Only draft invoices can be finalized. Current status: {$invoice['status']}.", 409);
@@ -79,6 +80,7 @@ try {
         LEFT JOIN products p ON p.id = ii.product_id
         WHERE ii.invoice_id = ?
         ORDER BY ii.sort_order ASC, ii.id ASC
+        FOR UPDATE
     ");
     $itemsStmt->bind_param("i", $invoiceId);
     $itemsStmt->execute();
@@ -115,6 +117,7 @@ try {
     }
 
     if (!empty($stockErrors)) {
+        $conn->rollback();
         http_response_code(409);
         echo json_encode([
             "status"  => "failed",
@@ -129,7 +132,6 @@ try {
     // -------------------------------------------------------
     $lowStockAlerts = [];
 
-    $conn->begin_transaction();
 
     try {
         // Deduct stock for each product
@@ -166,7 +168,7 @@ try {
                 ) VALUES (?, 'out', ?, 'invoice', ?, ?, ?)
             ");
             $stockNote = "Deducted on invoice finalization: {$invoice['invoice_number']}";
-            $stockLogStmt->bind_param("idiis", $productId, $qtyToDeduct, $invoiceId, $stockNote, $loggedInUserId);
+            $stockLogStmt->bind_param("idisi", $productId, $qtyToDeduct, $invoiceId, $stockNote, $loggedInUserId);
             $stockLogStmt->execute();
             $stockLogStmt->close();
         }
@@ -262,6 +264,7 @@ try {
         throw $e;
     }
 } catch (Exception $e) {
+    $conn->rollback();
     error_log("Finalize Invoice Error: " . $e->getMessage());
     http_response_code($e->getCode() ?: 500);
     echo json_encode(["status" => "failed", "message" => $e->getMessage()]);

@@ -18,12 +18,11 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'clients.view');
     $loggedInUserRole = $userData['role'];
 
     // Only Admin, Sales, and Accounting can view clients
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales', 'accounting'])) {
-        throw new Exception("Unauthorized: You do not have permission to view clients", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Gather & Sanitize Query Parameters

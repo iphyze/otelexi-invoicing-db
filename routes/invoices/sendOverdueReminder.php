@@ -17,10 +17,9 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'invoices.send_reminder');
 
-    if (!in_array($user['role'] ?? '', ['super_admin', 'admin', 'accounting'], true)) {
-        throw new Exception('Only an administrator or accounting can send payment reminders.', 403);
-    }
 
     $mailProvider = requestedMailProviderFromRequest();
 
@@ -29,6 +28,8 @@ try {
     if ($invoiceId < 1) {
         throw new Exception('A valid invoice is required.', 400);
     }
+
+    appRequireInvoiceScope($conn, $access, 'invoices', $invoiceId);
 
     $result = sendInvoiceOverdueReminder($conn, $invoiceId, [
         'id' => (int) $user['id'],

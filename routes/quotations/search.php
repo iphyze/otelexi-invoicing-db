@@ -15,12 +15,11 @@ try {
     }
 
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'quotations.search');
     $loggedInUserId = (int) ($userData['id'] ?? 0);
     $loggedInUserRole = (string) ($userData['role'] ?? '');
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales', 'accounting'], true)) {
-        throw new Exception('Unauthorized: You do not have permission to search quotations.', 403);
-    }
 
     $search = trim((string) ($_GET['search'] ?? $_GET['q'] ?? ''));
     $limit = isset($_GET['limit']) ? max(1, min(25, (int) $_GET['limit'])) : 10;
@@ -62,7 +61,7 @@ try {
     $params = [$like, $like, $like, $like];
     $types = 'ssss';
 
-    if ($loggedInUserRole === 'sales') {
+    if (!appHasPermission($access, 'quotations.view_all')) {
         $sql .= ' AND q.created_by = ?';
         $params[] = $loggedInUserId;
         $types .= 'i';

@@ -27,12 +27,11 @@ try {
     }
 
     $userData         = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'proformas.view');
     $loggedInUserId   = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: You do not have permission to view proforma invoices.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Query parameters
@@ -67,7 +66,7 @@ try {
     $params = [];
     $types  = "";
 
-    if ($loggedInUserRole === 'sales') {
+    if (!appHasPermission($access, 'proformas.view_all')) {
         $baseQuery .= " AND p.created_by = ?";
         $params[] = $loggedInUserId;
         $types   .= "i";

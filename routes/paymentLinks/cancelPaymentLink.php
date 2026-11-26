@@ -17,7 +17,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING], 'Only Super Admin, Admin or Accounting users can cancel payment links.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'payment_links.cancel');
+
 
     $id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     if ($id < 1) {
@@ -28,6 +30,7 @@ try {
     if (!$link) {
         throw new Exception('Payment link not found.', 404);
     }
+    appRequireRecordScope($access, 'payment_links', (int) $link['invoice_created_by']);
     if (!in_array((string) $link['status'], ['pending', 'processing'], true)) {
         throw new Exception('Only pending or processing payment links can be cancelled.', 409);
     }

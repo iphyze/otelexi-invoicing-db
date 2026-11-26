@@ -6,6 +6,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+
 require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
@@ -27,13 +29,12 @@ try {
     }
 
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'quotations.send');
     $userId = (int) $userData['id'];
     $role = (string) $userData['role'];
     $senderEmail = (string) $userData['email'];
 
-    if (!in_array($role, ['super_admin', 'admin', 'sales'], true)) {
-        throw new Exception('Unauthorized: Only Admins or Sales staff can send quotations.', 403);
-    }
 
     if (empty($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception('A valid Quotation ID is required.', 400);
@@ -41,14 +42,15 @@ try {
 
     $quotationId = (int) $_GET['id'];
 
+    $conn->begin_transaction();
     $stmt = $conn->prepare(
         'SELECT q.id, q.quotation_number, q.created_by, q.issue_date, q.expiry_date,
-                q.currency, q.total_amount, q.status, q.notes,
+                q.currency, q.total_amount, q.status, q.notes, q.bank_details,
                 c.company_name AS client_name, c.email AS client_email
          FROM quotations q
          JOIN clients c ON c.id = q.client_id
          WHERE q.id = ?
-         LIMIT 1'
+         LIMIT 1 FOR UPDATE'
     );
     $stmt->bind_param('i', $quotationId);
     $stmt->execute();
@@ -59,7 +61,7 @@ try {
         throw new Exception('Quotation not found.', 404);
     }
 
-    if ($role === 'sales' && (int) $quotation['created_by'] !== $userId) {
+    if (!appHasPermission($access, 'quotations.view_all') && (int) $quotation['created_by'] !== $userId) {
         throw new Exception('Unauthorized: You can only send quotations you created.', 403);
     }
 
@@ -90,7 +92,11 @@ try {
     $expiryDate = date('d M Y', strtotime((string) $quotation['expiry_date']));
     $subject = "Quotation {$quotation['quotation_number']} from {$companyName}";
 
+    $bank = readDocumentBank($quotation['bank_details']) ?? [];
     $emailData = [
+        'bank_name' => $bank['bank_name'] ?? '',
+        'account_name' => $bank['account_name'] ?? '',
+        'account_number' => $bank['account_number'] ?? '',
         'quotation_number' => (string) $quotation['quotation_number'],
         'client_name' => (string) $quotation['client_name'],
         'total_amount' => $currencySymbol . ' ' . number_format((float) $quotation['total_amount'], 2),
@@ -125,6 +131,7 @@ try {
             'delivery_status' => 'failed',
             'failure_reason' => $mailError->getMessage(),
         ]);
+        $conn->commit(); // retain failed delivery audit while releasing the document lock
         throw $mailError;
     }
 
@@ -168,6 +175,7 @@ try {
         'model_id' => $quotationId,
     ]);
 
+    $conn->commit();
     http_response_code(200);
     echo json_encode([
         'status' => 'success',
@@ -179,5 +187,6 @@ try {
         ],
     ]);
 } catch (Throwable $error) {
+    $conn->rollback();
     respondDocumentEmailFailure($error, 'Send Quotation Error');
 }

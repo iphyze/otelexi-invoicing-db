@@ -16,7 +16,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING, ROLE_SALES], 'You do not have permission to view payment links.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'payment_links.view');
+
 
     $invoiceId = isset($_GET['invoice_id']) && is_numeric($_GET['invoice_id']) ? (int) $_GET['invoice_id'] : null;
     $clientId = isset($_GET['client_id']) && is_numeric($_GET['client_id']) ? (int) $_GET['client_id'] : null;
@@ -49,7 +51,7 @@ try {
     $params = [];
     $types = '';
 
-    if (($user['role'] ?? '') === ROLE_SALES) {
+    if (!appHasPermission($access, 'payment_links.view_all')) {
         $base .= ' AND i.created_by = ?';
         $params[] = (int) $user['id'];
         $types .= 'i';

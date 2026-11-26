@@ -16,11 +16,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole(
-        $user,
-        [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING],
-        'You do not have permission to view stock movement history.'
-    );
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'inventory.view_movements');
+
 
     $search = trim((string) ($_GET['search'] ?? ''));
     $productId = (int) ($_GET['product_id'] ?? 0);

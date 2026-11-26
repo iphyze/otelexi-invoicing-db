@@ -24,7 +24,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can send credit notes.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'credit_notes.send');
+
     $userId = (int) $user['id'];
 
     $creditNoteId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
@@ -34,7 +36,7 @@ try {
 
     $query = $conn->prepare(
         'SELECT cn.id, cn.credit_note_number, cn.currency, cn.amount, cn.reason, cn.issued_at, cn.status,
-                i.invoice_number, i.total_amount, i.credited_amount,
+                i.invoice_number, i.created_by AS invoice_created_by, i.total_amount, i.credited_amount,
                 c.company_name AS client_name, c.email AS client_email
          FROM credit_notes cn
          JOIN invoices i ON i.id = cn.invoice_id
@@ -49,6 +51,7 @@ try {
     if (!$creditNote) {
         throw new Exception('Credit note not found.', 404);
     }
+    appRequireRecordScope($access, 'credit_notes', (int) $creditNote['invoice_created_by']);
     if ($creditNote['status'] !== 'issued') {
         throw new Exception('Only an issued credit note can be emailed.', 409);
     }

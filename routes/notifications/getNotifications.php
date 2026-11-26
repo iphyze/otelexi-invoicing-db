@@ -2,6 +2,7 @@
 // routes/notifications/getNotifications.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
+require_once __DIR__ . '/../../includes/notificationPermissions.php';
 
 /**
  * GET /notifications
@@ -23,6 +24,7 @@ try {
 
     $userData       = authenticateUser();
     $loggedInUserId = (int)$userData['id'];
+    $visibility = appNotificationVisibility(appPermissionSnapshot($conn, $loggedInUserId));
 
     $filter = isset($_GET['filter']) && $_GET['filter'] === 'unread' ? 'unread' : 'all';
     $limit  = isset($_GET['limit']) ? max(1, min(50, (int)$_GET['limit'])) : 20;
@@ -35,7 +37,7 @@ try {
     $unreadStmt = $conn->prepare("
         SELECT COUNT(*) AS unread_count
         FROM notifications
-        WHERE user_id = ? AND is_read = 0
+        WHERE user_id = ? AND is_read = 0 AND ({$visibility})
     ");
     $unreadStmt->bind_param("i", $loggedInUserId);
     $unreadStmt->execute();
@@ -45,7 +47,7 @@ try {
     // -------------------------------------------------------
     // 2. Notification list
     // -------------------------------------------------------
-    $whereClause = "WHERE user_id = ?";
+    $whereClause = "WHERE user_id = ? AND ({$visibility})";
     $params      = [$loggedInUserId];
     $types       = "i";
 

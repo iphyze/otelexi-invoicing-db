@@ -18,7 +18,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING, ROLE_SALES], 'You do not have permission to view customer portal links.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'customer_portal.view');
+
 
     $page = max(1, (int) ($_GET['page'] ?? 1));
     $limit = min(500, max(5, (int) ($_GET['limit'] ?? 10)));
@@ -34,7 +36,14 @@ try {
     }
 
     // Keep stale active links tidy before listing.
-    $conn->query("UPDATE customer_portal_links SET status = 'expired', updated_at = NOW() WHERE status = 'active' AND expires_at < NOW()");
+    if (appHasPermission($access, 'customer_portal.view_all')) {
+        $conn->query("UPDATE customer_portal_links SET status = 'expired', updated_at = NOW() WHERE status = 'active' AND expires_at < NOW()");
+    } else {
+        $expiry = $conn->prepare("UPDATE customer_portal_links cpl JOIN invoices i ON i.id = cpl.invoice_id SET cpl.status = 'expired', cpl.updated_at = NOW() WHERE cpl.status = 'active' AND cpl.expires_at < NOW() AND i.created_by = ?");
+        $expiry->bind_param('i', $user['id']);
+        $expiry->execute();
+        $expiry->close();
+    }
 
     $where = [];
     $params = [];
@@ -65,7 +74,7 @@ try {
         $types .= 's';
     }
 
-    if (($user['role'] ?? '') === ROLE_SALES) {
+    if (!appHasPermission($access, 'customer_portal.view_all')) {
         $where[] = 'i.created_by = ?';
         $params[] = (int) $user['id'];
         $types .= 'i';

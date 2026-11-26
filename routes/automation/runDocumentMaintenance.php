@@ -17,10 +17,12 @@ try {
     }
 
     $user = authenticateUser();
-
-    if (($user['role'] ?? '') !== 'super_admin') {
-        throw new Exception('Only an administrator can run document checks.', 403);
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'document_maintenance.run');
+    foreach (['invoices.mark_overdue', 'invoices.send_reminder', 'invoices.view_all', 'quotations.expire', 'quotations.view_all', 'proformas.expire', 'proformas.view_all'] as $required) {
+        appRequirePermission($access, $required);
     }
+
 
     $result = runDocumentMaintenance($conn, [
         'id' => (int) $user['id'],

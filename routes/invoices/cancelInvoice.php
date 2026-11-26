@@ -30,13 +30,12 @@ try {
     }
 
     $userData          = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'invoices.cancel');
     $loggedInUserId    = (int)$userData['id'];
     $loggedInUserRole  = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
-    if ($loggedInUserRole !== 'super_admin') {
-        throw new Exception("Unauthorized: Only the Super Admin can cancel invoices.", 403);
-    }
 
     if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception("A valid Invoice ID is required.", 400);
@@ -49,12 +48,13 @@ try {
     // -------------------------------------------------------
     // 1. Verify invoice and current status
     // -------------------------------------------------------
+    $conn->begin_transaction();
     $checkStmt = $conn->prepare("
         SELECT i.*, c.company_name AS client_name
         FROM invoices i
         JOIN clients c ON c.id = i.client_id
         WHERE i.id = ?
-        LIMIT 1
+        LIMIT 1 FOR UPDATE
     ");
     $checkStmt->bind_param("i", $invoiceId);
     $checkStmt->execute();
@@ -62,6 +62,7 @@ try {
     $checkStmt->close();
 
     if (!$invoice) throw new Exception("Invoice not found.", 404);
+    appRequireRecordScope($access, 'invoices', (int) $invoice['created_by']);
 
     $cancellableStatuses = ['sent', 'partial', 'overdue'];
 
@@ -110,7 +111,6 @@ try {
     // -------------------------------------------------------
     // 4. Transaction: restore stock, cancel invoice, log
     // -------------------------------------------------------
-    $conn->begin_transaction();
 
     try {
         // Restore stock
@@ -133,7 +133,7 @@ try {
                 ) VALUES (?, 'in', ?, 'invoice', ?, ?, ?)
             ");
             $stockNote = "Stock restored on invoice cancellation: {$invoice['invoice_number']}";
-            $stockLogStmt->bind_param("idiis", $productId, $qtyToRestore, $invoiceId, $stockNote, $loggedInUserId);
+            $stockLogStmt->bind_param("idisi", $productId, $qtyToRestore, $invoiceId, $stockNote, $loggedInUserId);
             $stockLogStmt->execute();
             $stockLogStmt->close();
         }
@@ -214,6 +214,7 @@ try {
         throw $e;
     }
 } catch (Exception $e) {
+    $conn->rollback();
     error_log("Cancel Invoice Error: " . $e->getMessage());
     http_response_code($e->getCode() ?: 500);
     echo json_encode(["status" => "failed", "message" => $e->getMessage()]);

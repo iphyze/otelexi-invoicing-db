@@ -453,11 +453,12 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole(
-        $user,
-        [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING],
-        'Only Admins and Accounting users can access client statements.'
-    );
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'report_client_statement.view');
+    if (strtolower(trim((string) ($_GET['format'] ?? ''))) === 'xlsx') {
+        appRequirePermission($access, 'report_client_statement.export');
+    }
+
 
     $clientId = isset($_GET['client_id']) && is_numeric($_GET['client_id'])
         ? (int) $_GET['client_id']

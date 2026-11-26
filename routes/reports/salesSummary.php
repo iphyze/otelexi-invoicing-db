@@ -23,11 +23,10 @@ try {
     }
 
     $userData         = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'report_sales_summary.view');
     $loggedInUserRole = $userData['role'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'accounting'])) {
-        throw new Exception("Unauthorized: Only Admins or Accounting users can access reports.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Date range (default: current month)

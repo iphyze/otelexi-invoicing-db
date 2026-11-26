@@ -15,7 +15,9 @@ try {
         throw new Exception('Method Not Allowed', 405);
     }
 
-    authenticateUser();
+    $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'mail_settings.provider_options');
 
     echo json_encode([
         'status' => 'success',

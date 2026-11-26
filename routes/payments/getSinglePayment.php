@@ -21,12 +21,11 @@ try {
     }
 
     $userData         = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'payments.view');
     $loggedInUserId   = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'accounting', 'sales'])) {
-        throw new Exception("Unauthorized: You do not have permission to view payments.", 403);
-    }
 
     if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception("A valid Payment ID is required.", 400);
@@ -72,11 +71,11 @@ try {
     $stmt->close();
 
     // Sales can only view payments on their own invoices
-    if ($loggedInUserRole === 'sales' && (int)$row['invoice_created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'payments.view_all') && (int)$row['invoice_created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You do not have permission to view this payment.", 403);
     }
 
-    $receipt = $row['receipt_id'] ? fetchReceiptById($conn, (int) $row['receipt_id']) : null;
+    $receipt = $row['receipt_id'] && appHasRecordPermission($access, 'receipts.view', 'receipts.view_all', (int) $row['invoice_created_by']) ? fetchReceiptById($conn, (int) $row['receipt_id']) : null;
 
     // -------------------------------------------------------
     // 2. Return response

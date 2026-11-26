@@ -19,13 +19,12 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'receipts.issue');
     $userId = (int) $user['id'];
     $role = (string) $user['role'];
     $email = (string) $user['email'];
 
-    if (!in_array($role, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING], true)) {
-        throw new Exception('Unauthorized: Only Admins or Accounting users can issue receipts.', 403);
-    }
 
     if (empty($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception('A valid Payment ID is required.', 400);
@@ -35,6 +34,7 @@ try {
     $conn->begin_transaction();
 
     try {
+        appRequirePaymentScope($conn, $access, 'receipts', $paymentId);
         $issued = issuePaymentReceipt($conn, $paymentId, $userId);
         $receipt = $issued['receipt'];
 

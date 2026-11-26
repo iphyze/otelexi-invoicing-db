@@ -18,11 +18,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole(
-        $user,
-        [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING, ROLE_SALES],
-        'Only authorized users can create customer portal links.'
-    );
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'customer_portal.create');
+
 
     $invoiceId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     if ($invoiceId < 1) {
@@ -35,7 +33,8 @@ try {
     }
 
     $expiresInDays = isset($data['expires_in_days']) ? (int) $data['expires_in_days'] : 30;
-    $invoice = fetchCustomerPortalInvoiceForStaff($conn, $invoiceId, $user);
+    $conn->begin_transaction();
+    $invoice = fetchCustomerPortalInvoiceForStaff($conn, $invoiceId, $user, $access);
     $prepared = createOrRefreshCustomerPortalLink($conn, $invoice, $user, $expiresInDays);
 
     logCustomerPortalAction(
@@ -47,6 +46,7 @@ try {
         ['invoice_id' => $invoiceId, 'expires_in_days' => max(1, min(90, $expiresInDays))]
     );
 
+    $conn->commit();
     http_response_code(201);
     echo json_encode([
         'status' => 'success',
@@ -54,6 +54,7 @@ try {
         'data' => customerPortalLinkResponse($prepared['link'], $prepared['token']),
     ]);
 } catch (Throwable $e) {
+    $conn->rollback();
     error_log('Create Customer Portal Link Error: ' . $e->getMessage());
     $code = (int) $e->getCode();
     $clientError = in_array($code, [400, 403, 404, 405, 409, 422], true);

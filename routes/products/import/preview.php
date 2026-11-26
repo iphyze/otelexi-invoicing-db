@@ -12,9 +12,8 @@ try {
     }
 
     $user = authenticateUser();
-    if (!in_array($user['role'] ?? '', ['super_admin', 'admin'], true)) {
-        throw new RuntimeException('You are not authorized to import products.', 403);
-    }
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'products.import');
 
     $payload = json_decode((string) file_get_contents('php://input'), true);
     if (!is_array($payload)) {

@@ -4,6 +4,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+
+
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../includes/roles.php';
@@ -16,13 +19,26 @@ try {
         throw new Exception('Method Not Allowed', 405);
     }
     $user = authenticateUser();
-    requireRole($user, APP_ROLES, 'Authentication is required to view company document settings.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    if (($_GET['bank_accounts_only'] ?? '') === '1') {
+        $allowed = false;
+        foreach (['invoices.create','invoices.update','quotations.create','quotations.update','proformas.create','proformas.update','company_settings.view','company_settings.document_defaults'] as $permission) {
+            if (appHasPermission($access, $permission)) { $allowed = true; break; }
+        }
+        if (!$allowed) throw new Exception('Permission denied.', 403);
+        $row = $conn->query('SELECT * FROM company_settings ORDER BY id LIMIT 1')->fetch_assoc() ?: [];
+        echo json_encode(['status'=>'success','data'=>companyDocumentBanks($row)]);
+        return;
+    }
+    if (!appHasPermission($access, 'company_settings.view')) appRequirePermission($access, 'company_settings.document_defaults');
+
 
     $result = $conn->query('SELECT * FROM company_settings LIMIT 1');
     $settings = $result ? $result->fetch_assoc() : null;
     if (!$settings) {
         throw new Exception('Company settings not found.', 404);
     }
+    $settings['additional_bank_accounts'] = json_decode($settings['additional_bank_accounts'] ?? '[]', true, 512, JSON_THROW_ON_ERROR);
     unset($settings['id']);
     $settings['logo_path'] = normalizeStoredUploadUrl($settings['logo_path'] ?? null);
     echo json_encode(['status' => 'success', 'message' => 'Company settings retrieved successfully.', 'data' => $settings]);

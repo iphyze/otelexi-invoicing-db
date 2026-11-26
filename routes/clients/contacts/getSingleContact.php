@@ -18,12 +18,11 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'client_contacts.view');
     $loggedInUserRole = $userData['role'];
 
     // Only Admin, Sales, and Accounting can view contact details
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales', 'accounting'])) {
-        throw new Exception("Unauthorized: You do not have permission to view this contact", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Validate Contact ID

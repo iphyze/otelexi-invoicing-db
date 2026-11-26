@@ -287,6 +287,21 @@ function requestHeader(string $name): ?string
     return is_string($value) && $value !== '' ? $value : null;
 }
 
+// Protect against a stale tab sending a request with cookies for a different account.
+// Optional for legacy/non-browser clients; never used to select the authenticated user.
+function assertExpectedAccount(int $authenticatedId): void
+{
+    $expected = requestHeader('X-Otelex-Account');
+    if ($expected === null || $expected === (string) $authenticatedId) return;
+    http_response_code(409);
+    echo json_encode([
+        'status' => 'failed',
+        'reason' => 'account_changed',
+        'message' => 'The account in this browser has changed. Reload the current account before trying again.',
+    ]);
+    exit;
+}
+
 function requireCsrfProtection(): void
 {
     if (in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD', 'OPTIONS'], true)) {
@@ -352,7 +367,7 @@ function applyApiSecurityHeaders(): void
     }
 
     header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token, X-Requested-With');
+    header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token, X-Requested-With, X-Otelex-Account');
     header('Access-Control-Max-Age: 600');
 
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {

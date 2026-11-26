@@ -15,7 +15,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can modify security settings.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'security_settings.update');
+
     enforceSensitiveActionRateLimit($conn, 'admin_security_settings', (int) $user['id']);
 
     $data = json_decode(file_get_contents('php://input'), true);

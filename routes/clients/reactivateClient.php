@@ -14,14 +14,13 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'clients.activate');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
     // Only Admin allowed
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin'], true)) {
-        throw new Exception("Unauthorized: Only Super Admins or Admins can reactivate clients", 403);
-    }
 
     // Decode request body
     $data = json_decode(file_get_contents("php://input"), true);

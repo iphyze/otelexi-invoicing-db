@@ -1,6 +1,7 @@
 <?php
 // routes/quotations/getSingleQuotation.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 
 /**
@@ -18,13 +19,12 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'quotations.view');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
 
     // Only Admin and Sales can view quotation details
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: You do not have permission to view this quotation", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Validate Quotation ID
@@ -65,7 +65,7 @@ try {
             q.taxable_amount,
             q.tax_amount, 
             q.total_amount, 
-            q.notes, 
+            q.bank_details, q.notes, 
             q.status, 
             q.created_at,
             q.updated_at
@@ -93,7 +93,7 @@ try {
     $quotationStmt->close();
 
     // Sales can only view their own quotations
-    if ($loggedInUserRole === 'sales' && (int)$quotation['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'quotations.view_all') && (int)$quotation['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You do not have permission to view this quotation", 403);
     }
 
@@ -191,6 +191,7 @@ try {
         "tax_amount"       => (float)$quotation['tax_amount'],
         "total_amount"     => (float)$quotation['total_amount'],
         "notes"            => $quotation['notes'],
+            "bank_details" => readDocumentBank($quotation['bank_details']),
         "status"           => $quotation['status'],
         "items"            => $items,
         "created_at"       => $quotation['created_at'],

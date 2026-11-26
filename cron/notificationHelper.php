@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . "/../includes/notificationPermissions.php";
 // cron/notificationHelper.php
 // Central notification fan-out helper.
 //
@@ -115,18 +116,18 @@ if (!function_exists('createNotification')) {
                 }
             }
 
-            foreach ($roles as $role) {
-                $stmt = $conn->prepare('SELECT id, role FROM users WHERE role = ? AND is_active = 1');
-                if (!$stmt) {
-                    throw new RuntimeException('Unable to prepare notification role lookup: ' . $conn->error);
+            if ($roles) {
+                $required = appNotificationBroadcastPermission($modelType, $type);
+                if ($required !== null) {
+                    $all = $conn->query('SELECT id, role FROM users WHERE is_active = 1');
+                    while ($row = $all->fetch_assoc()) {
+                        $candidate = appPermissionSnapshot($conn, (int) $row['id']);
+                        if (!array_diff($required, $candidate['permissions'])) {
+                            $recipients[(int) $row['id']] = (string) $row['role'];
+                        }
+                    }
+                    $all->free();
                 }
-                $stmt->bind_param('s', $role);
-                $stmt->execute();
-                $result = $stmt->get_result();
-                while ($row = $result->fetch_assoc()) {
-                    $recipients[(int) $row['id']] = (string) $row['role'];
-                }
-                $stmt->close();
             }
 
             foreach ($excludeIds as $excludeId) {
@@ -139,6 +140,8 @@ if (!function_exists('createNotification')) {
 
             $ok = true;
             foreach ($recipients as $recipientId => $recipientRole) {
+                $access = appPermissionSnapshot($conn, (int) $recipientId);
+                if (!appNotificationRecipientCanView($conn, $access, $modelType, $modelId, $type)) continue;
                 if (!_insertNotification(
                     $conn,
                     (int) $recipientId,

@@ -1,6 +1,7 @@
 <?php
 // routes/proformas/convertProformaToInvoice.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
@@ -51,13 +52,12 @@ try {
     }
 
     $userData          = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'proformas.convert_invoice');
     $loggedInUserId    = (int)$userData['id'];
     $loggedInUserRole  = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can convert proforma invoices.", 403);
-    }
 
     if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception("A valid Proforma ID is required.", 400);
@@ -98,7 +98,7 @@ try {
     if ($proforma['status'] === 'sent' && !empty($proforma['expiry_date']) && $proforma['expiry_date'] < date('Y-m-d')) {
         throw new Exception("This proforma has expired and cannot be converted.", 409);
     }
-    if ($loggedInUserRole === 'sales' && (int)$proforma['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'proformas.view_all') && (int)$proforma['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You can only convert your own proforma invoices.", 403);
     }
 
@@ -275,7 +275,7 @@ try {
         // Lock the source proforma to prevent duplicate invoices when users
         // double-submit or two requests reach the API at the same time.
         $sourceLockStmt = $conn->prepare("
-            SELECT status, created_by, quotation_id, expiry_date
+            SELECT bank_details, status, created_by, quotation_id, expiry_date
             FROM proforma_invoices
             WHERE id = ?
             FOR UPDATE
@@ -361,7 +361,7 @@ try {
 
         $sourceStatus = $lockedProforma['status'];
 
-        if ($loggedInUserRole === 'sales' && (int)$lockedProforma['created_by'] !== $loggedInUserId) {
+        if (!appHasPermission($access, 'proformas.view_all') && (int)$lockedProforma['created_by'] !== $loggedInUserId) {
             throw new Exception("Unauthorized: You can only convert your own proforma invoices.", 403);
         }
 
@@ -451,6 +451,7 @@ try {
             throw new Exception("Failed to create invoice: " . $insertStmt->error, 500);
         }
         $newInvoiceId = $insertStmt->insert_id;
+        writeDocumentBank($conn, 'invoices', $newInvoiceId, $data, false, $lockedProforma);
         $insertStmt->close();
 
         // Insert invoice items

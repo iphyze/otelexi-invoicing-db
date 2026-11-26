@@ -27,13 +27,12 @@ try {
     }
 
     $userData          = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'proformas.reject');
     $loggedInUserId    = (int)$userData['id'];
     $loggedInUserRole  = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can reject proforma invoices.", 403);
-    }
 
     if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception("A valid Proforma ID is required.", 400);
@@ -65,7 +64,7 @@ try {
     if ($proforma['status'] !== 'sent') {
         throw new Exception("Only sent proforma invoices can be rejected. Current status: {$proforma['status']}.", 409);
     }
-    if ($loggedInUserRole === 'sales' && (int)$proforma['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'proformas.view_all') && (int)$proforma['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You can only reject your own proforma invoices.", 403);
     }
 

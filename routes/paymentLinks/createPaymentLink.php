@@ -22,7 +22,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING], 'Only Super Admin, Admin or Accounting users can create payment links.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'payment_links.create');
+
 
     $invoiceId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     if ($invoiceId < 1) {
@@ -44,13 +46,14 @@ try {
     $sendEmail = !empty($data['send_email']);
     $mailProvider = $sendEmail ? requestedMailProviderFromRequest($data) : 'system';
 
+    $conn->begin_transaction();
     $invoiceStmt = $conn->prepare(
         'SELECT i.id, i.invoice_number, i.client_id, i.created_by AS invoice_created_by, i.status, i.total_amount, i.amount_paid,
                 i.credited_amount, i.refunded_amount, i.balance_due, i.currency, i.due_date,
                 c.company_name AS client_name, c.email AS client_email
          FROM invoices i
          JOIN clients c ON c.id = i.client_id
-         WHERE i.id = ? LIMIT 1'
+         WHERE i.id = ? LIMIT 1 FOR UPDATE'
     );
     $invoiceStmt->bind_param('i', $invoiceId);
     $invoiceStmt->execute();
@@ -60,6 +63,8 @@ try {
     if (!$invoice) {
         throw new Exception('Invoice not found.', 404);
     }
+    appRequireRecordScope($access, 'payment_links', (int) $invoice['invoice_created_by']);
+    if ($sendEmail) appRequirePermission($access, 'payment_links.send');
 
     if (!in_array((string) $invoice['status'], ['sent', 'partial', 'overdue'], true)) {
         throw new Exception('Payment links can only be created for active outstanding invoices.', 409);
@@ -171,6 +176,7 @@ try {
         "{$user['email']} created {$provider} payment link {$reference} for invoice {$invoice['invoice_number']} ({$invoice['currency']} {$amount})."
     );
 
+    $conn->commit();
     $paymentLink = fetchPaymentLink($conn, $paymentLinkId);
     $emailSent = false;
     $emailWarning = null;
@@ -242,6 +248,7 @@ try {
         'data' => paymentLinkResponse($paymentLink),
     ]);
 } catch (Throwable $e) {
+    $conn->rollback();
     error_log('Create Payment Link Error: ' . $e->getMessage());
     $code = (int) $e->getCode();
     $clientError = in_array($code, [400, 403, 404, 405, 409, 422, 502, 503], true);

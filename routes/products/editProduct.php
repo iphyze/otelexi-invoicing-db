@@ -19,14 +19,13 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'products.update');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
     // Only Admin can update products
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin'], true)) {
-        throw new Exception("Unauthorized: Only Super Admins or Admins can update products.", 403);
-    }
 
     // Read JSON payload
     $json = file_get_contents("php://input");
@@ -49,7 +48,7 @@ try {
     // 2. Verify Product Exists & Get Current Data
     // -------------------------------------------------------
     $productCheck = $conn->prepare("
-        SELECT p.id, p.name, p.sku, p.category_id, p.tax_type, p.tax_rate,
+        SELECT p.id, p.name, p.sku, p.category_id, p.tax_type, p.tax_rate, p.is_active, p.stock_quantity,
                pc.name AS category_name
         FROM products p
         LEFT JOIN product_categories pc ON pc.id = p.category_id
@@ -72,6 +71,18 @@ try {
     $oldTaxType = $existingProduct['tax_type'];
     $oldTaxRate = (float)$existingProduct['tax_rate'];
     $productCheck->close();
+    if (array_key_exists('is_active', $data)) {
+        if (is_bool($data['is_active'])) $data['is_active'] = (int) $data['is_active'];
+        $statusPermission = (int) $data['is_active'] === 1 ? 'products.activate' : 'products.deactivate';
+        if (!appHasPermission($access, $statusPermission)) {
+            if (in_array((string) $data['is_active'], ['0', '1'], true) && (int) $data['is_active'] === (int) $existingProduct['is_active']) unset($data['is_active']);
+            else appRequirePermission($access, $statusPermission);
+        }
+    }
+    if (array_key_exists('stock_quantity', $data) && !appHasPermission($access, 'inventory.adjust_stock')) {
+        if (is_numeric($data['stock_quantity']) && (float) $data['stock_quantity'] === (float) $existingProduct['stock_quantity']) unset($data['stock_quantity']);
+        else appRequirePermission($access, 'inventory.adjust_stock');
+    }
 
     // -------------------------------------------------------
     // 3. Whitelist & Validate Fields

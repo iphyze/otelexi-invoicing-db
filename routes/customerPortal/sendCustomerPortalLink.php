@@ -20,7 +20,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING, ROLE_SALES], 'Only authorized users can email customer portal links.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'customer_portal.send');
+
 
     $id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     if ($id < 1) {
@@ -32,7 +34,8 @@ try {
         throw new Exception('Customer portal link not found.', 404);
     }
 
-    $invoice = fetchCustomerPortalInvoiceForStaff($conn, (int) $link['invoice_id'], $user);
+    $conn->begin_transaction();
+    $invoice = fetchCustomerPortalInvoiceForStaff($conn, (int) $link['invoice_id'], $user, $access);
     if (!isDeliverableEmail((string) $link['client_email'])) {
         throw new Exception('The client email address is invalid or missing.', 422);
     }
@@ -82,12 +85,15 @@ try {
         ['invoice_id' => (int) $invoice['id']]
     );
 
+    $responseData = customerPortalLinkResponse(fetchCustomerPortalLink($conn, (int) $freshLink['id']), $prepared['token']);
+    $conn->commit();
     echo json_encode([
         'status' => 'success',
         'message' => 'Customer portal link emailed to the client successfully.',
-        'data' => customerPortalLinkResponse(fetchCustomerPortalLink($conn, (int) $freshLink['id']), $prepared['token']),
+        'data' => $responseData,
     ]);
 } catch (Throwable $e) {
+    $conn->rollback();
     error_log('Send Customer Portal Link Error: ' . $e->getMessage());
     $code = (int) $e->getCode();
     $clientError = in_array($code, [400, 403, 404, 405, 409, 422], true);

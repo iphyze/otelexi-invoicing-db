@@ -16,7 +16,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can view the audit log.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'audit_logs.view');
+
 
     $search = trim((string) ($_GET['search'] ?? ''));
     $action = trim((string) ($_GET['action'] ?? ''));

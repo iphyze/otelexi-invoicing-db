@@ -41,11 +41,10 @@ try {
     }
 
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'report_stock_levels.view');
     $loggedInUserRole = $userData['role'] ?? '';
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'accounting'], true)) {
-        throw new Exception("Unauthorized: Only Admins or Accounting users can access stock reports.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Parameters

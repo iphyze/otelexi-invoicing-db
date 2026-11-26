@@ -17,10 +17,10 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'quotations.expire');
+    appRequirePermission($access, 'quotations.view_all');
 
-    if (($user['role'] ?? '') !== 'super_admin') {
-        throw new Exception('Only an administrator can run quotation expiration.', 403);
-    }
 
     $expiredCount = expireSentQuotations($conn, [
         'id' => (int) $user['id'],

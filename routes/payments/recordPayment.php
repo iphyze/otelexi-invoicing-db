@@ -20,11 +20,9 @@ try {
     }
 
     $userData = authenticateUser();
-    requireRole(
-        $userData,
-        [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING],
-        'Only Super Admin, Admin or Accounting users can record payments.'
-    );
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'payments.record');
+
     $loggedInUserId = (int) $userData['id'];
     $loggedInUserEmail = (string) $userData['email'];
 
@@ -70,6 +68,7 @@ try {
         if (!$invoice) {
             throw new Exception('Invoice not found.', 404);
         }
+        appRequireRecordScope($access, 'payments', (int) $invoice['created_by']);
         if (!in_array($invoice['status'], ['sent', 'partial', 'overdue'], true)) {
             throw new Exception("Payments can only be recorded against active outstanding invoices. Current status: {$invoice['status']}.", 409);
         }

@@ -15,7 +15,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can view active user sessions.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'security_settings.view_sessions');
+
 
     $search = trim((string) ($_GET['search'] ?? ''));
     $role = trim((string) ($_GET['role'] ?? ''));

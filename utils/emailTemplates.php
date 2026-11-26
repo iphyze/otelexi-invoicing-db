@@ -232,6 +232,14 @@ function emailQuotationDelivery(array $data, string $companyName = 'Otelex'): st
     $issueDate       = htmlspecialchars($data['issue_date']);
     $notes           = !empty($data['notes']) ? '<p><em>' . htmlspecialchars($data['notes']) . '</em></p>' : '';
 
+    $bankSection = '';
+    if (!empty($data['bank_name']) && !empty($data['account_number'])) {
+        $bank = htmlspecialchars((string)$data['bank_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $name = htmlspecialchars((string)$data['account_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $number = htmlspecialchars((string)$data['account_number'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $bankSection = "<div class=\"info-box\"><p><strong>Bank details (for reference only)</strong></p><p>Bank: {$bank}</p><p>Account Name: {$name}</p><p>Account Number: {$number}</p></div>";
+    }
+
     $content = <<<HTML
     <h2>Quotation {$quotationNumber}</h2>
     <p>Dear <strong>{$clientName}</strong>,</p>
@@ -245,6 +253,7 @@ function emailQuotationDelivery(array $data, string $companyName = 'Otelex'): st
       <p>Total Value: <strong class="amount">{$totalAmount}</strong></p>
     </div>
 
+    {$bankSection}
     {$notes}
 
     <p>This quotation is valid until <strong>{$expiryDate}</strong>. 

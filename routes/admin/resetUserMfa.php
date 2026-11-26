@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../includes/roles.php';
+require_once __DIR__ . '/../../includes/userPermissionAdmin.php';
 require_once __DIR__ . '/../../includes/mfa.php';
 
 try {
@@ -14,7 +15,9 @@ try {
     }
 
     $actor = authenticateUser(true);
-    requireRole($actor, [ROLE_SUPER_ADMIN], 'Only the Super Admin can reset another user\'s MFA.');
+    $access = appPermissionSnapshot($conn, (int) $actor['id']);
+    appRequirePermission($access, 'security_settings.reset_mfa');
+
 
     enforceSensitiveActionRateLimit($conn, 'admin_mfa_recovery', (int) $actor['id']);
 
@@ -31,6 +34,9 @@ try {
 
     $conn->begin_transaction();
     try {
+        lockPermissionAdministration($conn);
+        $access = requirePermissionAdministrator($conn, (int) $actor['id'], 'security_settings.reset_mfa');
+        assertManageableUser($conn, $access, $targetUserId);
         $stmt = $conn->prepare(
             'SELECT id, name, email, role, is_active, auth_version FROM users WHERE id = ? LIMIT 1 FOR UPDATE'
         );
@@ -70,7 +76,7 @@ try {
         $safeName = htmlspecialchars((string) $target['name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $body = '<div style="font-family:Arial,sans-serif;color:#1f2937;line-height:1.6">'
             . '<p>Hello ' . $safeName . ',</p>'
-            . '<p>Your Otelex email multi-factor authentication was reset by a Super Admin.</p>'
+            . '<p>Your Otelex email multi-factor authentication was reset by an authorized administrator.</p>'
             . '<p>All active sessions were signed out. You can sign in with your password and enable email MFA again from My Profile.</p>'
             . '<p>If you did not expect this change, contact your administrator immediately.</p>'
             . '</div>';
@@ -79,7 +85,7 @@ try {
             (string) $target['name'],
             'Your Otelex email MFA was reset',
             $body,
-            'Your Otelex email multi-factor authentication was reset by a Super Admin. All active sessions were signed out.'
+            'Your Otelex email multi-factor authentication was reset by an authorized administrator. All active sessions were signed out.'
         );
     } catch (Throwable $mailError) {
         error_log('Admin MFA Reset Notification Error: ' . $mailError->getMessage());

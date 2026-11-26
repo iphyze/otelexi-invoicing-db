@@ -14,6 +14,8 @@ try {
 
     // Authenticate user (all roles can view user dropdowns)
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'users.lookup');
 
     // Get search query (optional)
     $search = isset($_GET['search']) ? trim($_GET['search']) : '';

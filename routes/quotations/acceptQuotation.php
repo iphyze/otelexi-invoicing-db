@@ -21,14 +21,13 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'quotations.accept');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
     // Only Admin and Sales can accept quotations
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can accept quotations.", 403);
-    }
 
     // -------------------------------------------------------
     // 1. Validate Quotation ID
@@ -86,7 +85,7 @@ try {
     }
 
     // Sales can only accept their own
-    if ($loggedInUserRole === 'sales' && (int)$quotation['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'quotations.view_all') && (int)$quotation['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You can only accept your own quotations.", 403);
     }
 

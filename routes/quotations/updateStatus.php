@@ -16,12 +16,11 @@ try {
     }
 
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'quotations.update_status');
     $loggedInUserId = (int) ($userData['id'] ?? 0);
     $loggedInUserRole = (string) ($userData['role'] ?? '');
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin'], true)) {
-        throw new Exception('Unauthorized: Only administrators can update quotation status directly.', 403);
-    }
 
     $payload = json_decode(file_get_contents('php://input'), true) ?: [];
     $quotationId = isset($payload['quotation_id']) ? (int) $payload['quotation_id'] : (int) ($payload['id'] ?? 0);
@@ -36,12 +35,13 @@ try {
         throw new Exception('Invalid quotation status supplied.', 422);
     }
 
+    $conn->begin_transaction();
     $stmt = $conn->prepare(
-        'SELECT q.id, q.quotation_number, q.status, q.client_id, c.company_name
+        'SELECT q.id, q.quotation_number, q.created_by, q.status, q.client_id, c.company_name
          FROM quotations q
          INNER JOIN clients c ON c.id = q.client_id
          WHERE q.id = ?
-         LIMIT 1'
+         LIMIT 1 FOR UPDATE'
     );
     if (!$stmt) {
         throw new Exception('Unable to prepare quotation lookup.', 500);
@@ -54,9 +54,11 @@ try {
     if (!$quotation) {
         throw new Exception('Quotation not found.', 404);
     }
+    appRequireRecordScope($access, 'quotations', (int) $quotation['created_by']);
 
     $previousStatus = $quotation['status'];
     if ($previousStatus === $status) {
+        $conn->commit();
         http_response_code(200);
         echo json_encode([
             'status' => 'success',
@@ -69,6 +71,14 @@ try {
         ]);
         exit;
     }
+
+    if ($status === 'draft' || $status === 'converted' || $previousStatus === 'converted') {
+        throw new Exception('Use the dedicated return-to-draft or conversion action to preserve linked records.', 409);
+    }
+    $transitions = ['draft'=>['sent'], 'rejected'=>['sent'], 'sent'=>['accepted','rejected','expired']];
+    if (!in_array($status,$transitions[$previousStatus]??[],true)) throw new Exception('Invalid quotation status transition.',409);
+    $required = ['sent'=>'quotations.send','accepted'=>'quotations.accept','rejected'=>'quotations.reject','expired'=>'quotations.expire'];
+    appRequirePermission($access,$required[$status]);
 
     $update = $conn->prepare('UPDATE quotations SET status = ?, updated_at = NOW() WHERE id = ?');
     if (!$update) {
@@ -101,6 +111,7 @@ try {
         $audit->close();
     }
 
+    $conn->commit();
     http_response_code(200);
     echo json_encode([
         'status' => 'success',
@@ -112,7 +123,8 @@ try {
             'status' => $status,
         ],
     ]);
-} catch (Exception $e) {
+} catch (Throwable $e) {
+    $conn->rollback();
     error_log('Quotation Status Update Error: ' . $e->getMessage());
     $code = (int) $e->getCode();
     http_response_code(($code >= 400 && $code < 600) ? $code : 500);

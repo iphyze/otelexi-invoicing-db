@@ -119,7 +119,7 @@ function fetchCustomerPortalLink(mysqli $conn, int $id): ?array
     return $row;
 }
 
-function fetchCustomerPortalInvoiceForStaff(mysqli $conn, int $invoiceId, array $user): array
+function fetchCustomerPortalInvoiceForStaff(mysqli $conn, int $invoiceId, array $user, array $access): array
 {
     $stmt = $conn->prepare(
         'SELECT i.id, i.invoice_number, i.client_id, i.status, i.total_amount, i.amount_paid,
@@ -128,7 +128,7 @@ function fetchCustomerPortalInvoiceForStaff(mysqli $conn, int $invoiceId, array 
          FROM invoices i
          JOIN clients c ON c.id = i.client_id
          WHERE i.id = ?
-         LIMIT 1'
+         LIMIT 1 FOR UPDATE'
     );
     $stmt->bind_param('i', $invoiceId);
     $stmt->execute();
@@ -139,7 +139,7 @@ function fetchCustomerPortalInvoiceForStaff(mysqli $conn, int $invoiceId, array 
         throw new Exception('Invoice not found.', 404);
     }
 
-    if (($user['role'] ?? '') === ROLE_SALES && (int) $invoice['created_by'] !== (int) $user['id']) {
+    if (!appHasPermission($access, 'customer_portal.view_all') && (int) $invoice['created_by'] !== (int) $user['id']) {
         throw new Exception('You do not have permission to share this invoice portal.', 403);
     }
 

@@ -4,11 +4,14 @@ require 'vendor/autoload.php';
 require_once 'includes/connection.php';
 require_once 'includes/authMiddleware.php';
 require_once 'includes/roles.php';
+require_once 'includes/userPermissionAdmin.php';
 require_once 'includes/mfa.php';
 
 use Respect\Validation\Validator as v;
 
 header('Content-Type: application/json');
+
+$transactionStarted = false;
 
 try {
 
@@ -18,10 +21,11 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'users.create');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserName = $userData['email'];
 
-    requireRole($userData, [ROLE_SUPER_ADMIN], 'Only the Super Admin can create users.');
     enforceSensitiveActionRateLimit($conn, 'admin_user_create', $loggedInUserId);
 
     // Decode JSON body
@@ -71,6 +75,15 @@ try {
     // Hash password
     $hashedPassword = password_hash($password, PASSWORD_DEFAULT);
 
+    $conn->begin_transaction();
+    $transactionStarted = true;
+    lockPermissionAdministration($conn);
+    $actor = requirePermissionAdministrator($conn, $loggedInUserId, 'users.create');
+    $selection = validateUserPermissionSelection($data, array_column(userPermissionCatalogue($conn), 'permission_key'));
+    if ($selection !== null) appRequirePermission($actor, 'users.assign_permissions');
+    $newKeys = ($selection['source'] ?? '') === 'custom' ? $selection['permissions'] : userPermissionTemplates($conn)[$role];
+    assertDelegablePermissions($actor, $newKeys);
+
     // Check for duplicate email
     $dupStmt = $conn->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
     $dupStmt->bind_param("s", $email);
@@ -93,14 +106,10 @@ try {
     $insertedId = $insertStmt->insert_id;
     $insertStmt->close();
 
-    // New accounts are invited to choose whether to enable email MFA on
-    // their first successful sign-in. The user can dismiss the prompt and
-    // enable MFA later from My Profile.
-    try {
-        setMfaOnboardingStatus($conn, (int) $insertedId, 'pending');
-    } catch (Throwable $onboardingError) {
-        error_log('Create User MFA Onboarding Error: ' . $onboardingError->getMessage());
-    }
+    if ($selection !== null) writeUserPermissionSelection($conn, (int)$insertedId, $loggedInUserId, $selection);
+    $permissionState = userPermissionState($conn, (int)$insertedId, $role);
+    auditUserPermissionChange($conn, $loggedInUserId, (int)$insertedId, null, $permissionState + ['role' => $role]);
+    assertUnrestrictedSuperAdminRemains($conn);
 
     // Log action
     $logStmt = $conn->prepare("
@@ -114,8 +123,20 @@ try {
     $ipAddress   = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
 
     $logStmt->bind_param("ississ", $loggedInUserId, $action, $modelType, $insertedId, $description, $ipAddress);
-    $logStmt->execute();
+    if (!$logStmt->execute()) throw new RuntimeException("User creation audit failed.");
     $logStmt->close();
+
+    $conn->commit();
+    $transactionStarted = false;
+
+    // New accounts are invited to choose whether to enable email MFA on
+    // their first successful sign-in. The user can dismiss the prompt and
+    // enable MFA later from My Profile.
+    try {
+        setMfaOnboardingStatus($conn, (int) $insertedId, 'pending');
+    } catch (Throwable $onboardingError) {
+        error_log('Create User MFA Onboarding Error: ' . $onboardingError->getMessage());
+    }
 
     http_response_code(201);
     echo json_encode([
@@ -126,11 +147,13 @@ try {
             "name"      => $name,
             "email"     => $email,
             "role"      => $role,
-            "is_active" => (int)$isActive
+            "is_active" => (int)$isActive,
+            "permission_state" => $permissionState
         ]
     ]);
 
-} catch (Exception $e) {
+} catch (Throwable $e) {
+    if ($transactionStarted) $conn->rollback();
     error_log("Create User Error: " . $e->getMessage());
     $code = (int) $e->getCode();
     $code = ($code >= 400 && $code < 500) ? $code : 500;

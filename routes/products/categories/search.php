@@ -18,6 +18,8 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'categories.search');
 
     // Get search query (optional)
     $search = isset($_GET['search']) ? trim($_GET['search']) : '';

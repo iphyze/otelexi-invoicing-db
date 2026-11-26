@@ -29,6 +29,7 @@ $routes = [
     // --------------------------------------------------------
     'GET /auth/csrf'      => 'routes/auth/csrf.php',
     'GET /auth/session'   => 'routes/auth/session.php',
+    'GET /auth/permissions' => 'routes/auth/getPermissions.php',
     'GET /auth/sessions'  => 'routes/auth/getSessions.php',
     'POST /auth/sessions/revoke' => 'routes/auth/revokeSession.php',
     'POST /auth/sessions/revoke-others' => 'routes/auth/revokeOtherSessions.php',
@@ -50,6 +51,7 @@ $routes = [
     // USERS
     // --------------------------------------------------------
     'GET /users'          => 'routes/users/getFilteredRequest.php',
+    'GET /users/permission-options' => 'routes/users/getPermissionOptions.php',
     'GET /users/search'   => 'routes/users/search.php',
     'GET /user'           => 'routes/users/getSingleUser.php',
     'POST /users/create'  => 'routes/users/createUsers.php',
@@ -62,6 +64,7 @@ $routes = [
     // COMPANY SETTINGS
     // --------------------------------------------------------
     'GET /settings'            => 'routes/settings/getSettings.php',
+    'POST /settings/bank-accounts' => 'routes/settings/createBankAccount.php',
     'PUT /settings/update'     => 'routes/settings/updateSettings.php',
     'POST /settings/upload-logo' => 'routes/settings/uploadLogo.php',
 
@@ -140,6 +143,7 @@ $routes = [
     'GET /proformas/{id}'                     => 'routes/proformas/getSingleProforma.php',
     'POST /proformas/create'                  => 'routes/proformas/createProforma.php',
     'PUT /proformas/edit/{id}'               => 'routes/proformas/updateProforma.php',
+    'POST /proforma/{id}/reopen' => 'routes/proformas/reopenProforma.php',
     'DELETE /proformas/delete'               => 'routes/proformas/deleteProforma.php',
     'POST /proforma/{id}/send'               => 'routes/proformas/sendProforma.php',
     'POST /proforma/{id}/approve'            => 'routes/proformas/approveProforma.php',
@@ -160,6 +164,7 @@ $routes = [
     'POST /invoices/{id}/send'            => 'routes/invoices/sendInvoice.php',
     'POST /invoices/{id}/send-reminder'   => 'routes/invoices/sendOverdueReminder.php',
     'POST /invoices/{id}/credit-notes'     => 'routes/invoices/createCreditNote.php',
+    'POST /invoices/{id}/reopen' => 'routes/invoices/reopenInvoice.php',
     'POST /invoices/{id}/reverse'          => 'routes/invoices/reverseInvoice.php',
     'POST /credit-notes/{id}/refunds'      => 'routes/creditNotes/processRefund.php',
     'POST /credit-notes/{id}/send'         => 'routes/creditNotes/sendCreditNote.php',

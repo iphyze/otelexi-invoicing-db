@@ -16,7 +16,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can view mail settings.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'mail_settings.view');
+
 
     echo json_encode([
         'status' => 'success',

@@ -13,6 +13,8 @@ try {
 
     // Authenticate user (all roles can view client dropdowns)
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'client_contacts.search');
 
     // Get search query (optional)
     $search = isset($_GET['search']) ? trim($_GET['search']) : '';

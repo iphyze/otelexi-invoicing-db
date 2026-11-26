@@ -2,6 +2,7 @@
 // routes/notifications/markNotificationsRead.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
+require_once __DIR__ . '/../../includes/notificationPermissions.php';
 
 /**
  * POST /notifications/mark-read
@@ -27,6 +28,7 @@ try {
 
     $userData       = authenticateUser();
     $loggedInUserId = (int)$userData['id'];
+    $visibility = appNotificationVisibility(appPermissionSnapshot($conn, $loggedInUserId));
 
     $data = json_decode(file_get_contents("php://input"), true);
     if (!is_array($data)) throw new Exception("Invalid or missing JSON payload.", 400);
@@ -44,7 +46,7 @@ try {
         $stmt = $conn->prepare("
             UPDATE notifications
             SET is_read = 1, read_at = ?
-            WHERE user_id = ? AND is_read = 0
+            WHERE user_id = ? AND is_read = 0 AND ({$visibility})
         ");
         $stmt->bind_param("si", $now, $loggedInUserId);
         $stmt->execute();
@@ -59,7 +61,7 @@ try {
         $stmt = $conn->prepare("
             UPDATE notifications
             SET is_read = 1, read_at = ?
-            WHERE user_id = ? AND id IN ($placeholders) AND is_read = 0
+            WHERE user_id = ? AND id IN ($placeholders) AND is_read = 0 AND ({$visibility})
         ");
         $stmt->bind_param($types, ...$params);
         $stmt->execute();
@@ -71,7 +73,7 @@ try {
     $unreadStmt = $conn->prepare("
         SELECT COUNT(*) AS unread_count
         FROM notifications
-        WHERE user_id = ? AND is_read = 0
+        WHERE user_id = ? AND is_read = 0 AND ({$visibility})
     ");
     $unreadStmt->bind_param("i", $loggedInUserId);
     $unreadStmt->execute();

@@ -16,7 +16,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_ACCOUNTING, ROLE_SALES], 'You do not have permission to view this payment link.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'payment_links.view');
+
 
     $id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     if ($id < 1) {
@@ -28,7 +30,7 @@ try {
         throw new Exception('Payment link not found.', 404);
     }
 
-    if (($user['role'] ?? '') === ROLE_SALES) {
+    if (!appHasPermission($access, 'payment_links.view_all')) {
         $invoiceStmt = $conn->prepare('SELECT created_by FROM invoices WHERE id = ? LIMIT 1');
         $invoiceStmt->bind_param('i', $link['invoice_id']);
         $invoiceStmt->execute();

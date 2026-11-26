@@ -1,6 +1,7 @@
 <?php
 // routes/invoices/getSingleInvoice.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../includes/roles.php';
 
@@ -20,12 +21,11 @@ try {
     }
 
     $userData         = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'invoices.view');
     $loggedInUserId   = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
 
-    if (!in_array($loggedInUserRole, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_SALES, ROLE_ACCOUNTING], true)) {
-        throw new Exception("Unauthorized: You do not have permission to view invoices.", 403);
-    }
 
     if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception("A valid Invoice ID is required.", 400);
@@ -53,7 +53,7 @@ try {
             i.subtotal, i.discount_type, i.discount_value, i.discount_amount,
             i.taxable_amount, i.tax_amount, i.total_amount,
             i.amount_paid, i.credited_amount, i.refunded_amount, i.balance_due,
-            i.payment_terms, i.footer_text, i.notes, i.reversal_reason,
+            i.payment_terms, i.footer_text, i.bank_details, i.notes, i.reversal_reason,
             i.reversed_by, ur.name AS reversed_by_name, i.reversed_at,
             i.status, i.stock_deducted,
             i.reminder_count, i.last_reminder_at, i.next_reminder_at,
@@ -78,7 +78,7 @@ try {
     $invoiceStmt->close();
 
     // Sales can only view their own
-    if ($loggedInUserRole === 'sales' && (int)$invoice['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'invoices.view_all') && (int)$invoice['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You do not have permission to view this invoice.", 403);
     }
 
@@ -334,6 +334,16 @@ try {
     }
     $refundStmt->close();
 
+    $ownerId = (int) $invoice['created_by'];
+    if (!appHasRecordPermission($access, 'payments.view', 'payments.view_all', $ownerId)) $payments = [];
+    if (!appHasRecordPermission($access, 'receipts.view', 'receipts.view_all', $ownerId)) {
+        foreach ($payments as &$payment) $payment['receipt'] = null;
+        unset($payment);
+    }
+    if (!appHasRecordPermission($access, 'payment_links.view', 'payment_links.view_all', $ownerId)) $paymentLinks = [];
+    if (!appHasRecordPermission($access, 'credit_notes.view', 'credit_notes.view_all', $ownerId)) { $creditNotes = []; $refunds = []; }
+    if (!appHasRecordPermission($access, 'invoices.email_history', 'invoices.view_all', $ownerId)) $reminderHistory = [];
+
     $today    = date('Y-m-d');
     $isOverdue = in_array($invoice['status'], ['sent', 'partial']) && $invoice['due_date'] < $today;
     $daysOverdue = ($isOverdue || $invoice['status'] === 'overdue')
@@ -395,6 +405,7 @@ try {
             "payment_terms"  => $invoice['payment_terms'],
             "footer_text"    => $invoice['footer_text'],
             "notes"          => $invoice['notes'],
+            "bank_details" => readDocumentBank($invoice['bank_details']),
             "reversal_reason"=> $invoice['reversal_reason'],
             "reversed_by"    => $invoice['reversed_by'] ? ["id" => (int)$invoice['reversed_by'], "name" => $invoice['reversed_by_name']] : null,
             "reversed_at"    => $invoice['reversed_at'],

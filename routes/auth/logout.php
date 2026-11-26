@@ -15,11 +15,13 @@ try {
 
     $parsed = parseRefreshCookie($_COOKIE[refreshCookieName()] ?? null);
     if ($parsed !== null) {
-        $stmt = $conn->prepare('SELECT session_id FROM auth_refresh_tokens WHERE selector = ? LIMIT 1');
+        $stmt = $conn->prepare('SELECT session_id, user_id FROM auth_refresh_tokens WHERE selector = ? LIMIT 1');
         $stmt->bind_param('s', $parsed['selector']);
         $stmt->execute();
         $tokenRow = $stmt->get_result()->fetch_assoc();
         $stmt->close();
+
+        if ($tokenRow) assertExpectedAccount((int) $tokenRow['user_id']);
 
         if (!empty($tokenRow['session_id'])) {
             revokeAuthSessionById($conn, (int) $tokenRow['session_id'], 'logout');

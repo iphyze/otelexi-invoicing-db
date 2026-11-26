@@ -4,6 +4,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+
+
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../includes/roles.php';
@@ -11,13 +14,16 @@ require_once __DIR__ . '/../../utils/uploadStorage.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
+$transaction = false;
 try {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'PUT') {
         throw new Exception('Method Not Allowed', 405);
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can modify company settings.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'company_settings.update');
+
 
     $data = json_decode(file_get_contents('php://input'), true);
     if (!is_array($data)) {
@@ -27,7 +33,7 @@ try {
     $allowedFields = [
         'company_name', 'address', 'city', 'state', 'country',
         'phone', 'email', 'website', 'bank_name', 'account_name',
-        'account_number', 'bank_branch', 'vat_number', 'legal_footer',
+        'account_number', 'bank_branch', 'vat_number', 'legal_footer', 'additional_bank_accounts',
     ];
     $requiredIfProvided = ['company_name', 'address', 'city', 'state', 'phone', 'email'];
     $updateFields = [];
@@ -37,6 +43,11 @@ try {
     foreach ($data as $key => $value) {
         if (!in_array($key, $allowedFields, true)) {
             continue;
+        }
+        if ($key === 'additional_bank_accounts') {
+            $value = json_encode(validateAdditionalBankAccounts($value), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        } elseif (in_array($key, ['bank_name','account_name','account_number','bank_branch'], true)) {
+            $value = bankAccountFields([$key=>$value], 'default')[$key];
         }
         $value = is_string($value) ? trim($value) : $value;
         if (in_array($key, $requiredIfProvided, true) && $value === '') {
@@ -54,22 +65,31 @@ try {
         throw new Exception('No valid fields provided for update.', 400);
     }
 
-    $stmt = $conn->prepare('UPDATE company_settings SET ' . implode(', ', $updateFields) . ' LIMIT 1');
+    $conn->begin_transaction();
+    $transaction = true;
+    $current = $conn->query('SELECT * FROM company_settings ORDER BY id LIMIT 1 FOR UPDATE')->fetch_assoc();
+    if (!$current) throw new Exception('Company settings not found.', 404);
+    assertBankListUnchanged($current, $data);
+    $settingsId = (int) $current['id'];
+    $stmt = $conn->prepare('UPDATE company_settings SET ' . implode(', ', $updateFields) . ' WHERE id = ?');
+    $types .= 'i';
+    $params[] = $settingsId;
     $stmt->bind_param($types, ...$params);
     $stmt->execute();
     $stmt->close();
 
-    $result = $conn->query('SELECT * FROM company_settings LIMIT 1');
+    $result = $conn->query('SELECT * FROM company_settings WHERE id = ' . $settingsId);
     $updated = $result ? $result->fetch_assoc() : null;
     if (!$updated) {
         throw new Exception('Company settings could not be loaded after update.', 500);
     }
+    $updated['additional_bank_accounts'] = json_decode($updated['additional_bank_accounts'] ?? '[]', true, 512, JSON_THROW_ON_ERROR);
     unset($updated['id']);
     $updated['logo_path'] = normalizeStoredUploadUrl($updated['logo_path'] ?? null);
 
     $action = 'settings.updated';
     $model = 'CompanySettings';
-    $modelId = 1;
+    $modelId = $settingsId;
     $description = "{$user['email']} updated company document and branding settings.";
     $ip = substr((string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'), 0, 45);
     $log = $conn->prepare('INSERT INTO activity_log (user_id, action, model_type, model_id, description, ip_address) VALUES (?, ?, ?, ?, ?, ?)');
@@ -78,8 +98,11 @@ try {
     $log->execute();
     $log->close();
 
+    $conn->commit();
+    $transaction = false;
     echo json_encode(['status' => 'success', 'message' => 'Company settings updated successfully.', 'data' => $updated]);
 } catch (Throwable $e) {
+    if ($transaction) $conn->rollback();
     error_log('Update Settings Error: ' . $e->getMessage());
     $code = (int) $e->getCode();
     $code = ($code >= 400 && $code < 500) ? $code : 500;

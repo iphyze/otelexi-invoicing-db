@@ -20,9 +20,8 @@ try {
     }
 
     $userData = authenticateUser();
-    if (!in_array($userData['role'], ['super_admin', 'admin'], true)) {
-        throw new Exception('Unauthorized: Only Super Admins or Admins can import products.', 403);
-    }
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'products.import');
 
     $data = json_decode(file_get_contents('php://input'), true);
     if (!is_array($data)) {

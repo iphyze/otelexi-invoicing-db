@@ -19,7 +19,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can reverse an unreceipted payment.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'payments.reverse');
+
     $paymentId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
     if ($paymentId < 1) {
         throw new Exception('A valid payment ID is required.', 422);
@@ -28,7 +30,7 @@ try {
     $conn->begin_transaction();
     try {
         $paymentStmt = $conn->prepare(
-            'SELECT p.*, i.invoice_number, i.status AS invoice_status, i.amount_paid,
+            'SELECT p.*, i.created_by AS invoice_created_by, i.invoice_number, i.status AS invoice_status, i.amount_paid,
                     i.currency, c.company_name AS client_name
              FROM payments p
              JOIN invoices i ON i.id = p.invoice_id
@@ -42,6 +44,7 @@ try {
         if (!$payment) {
             throw new Exception('Payment not found.', 404);
         }
+        appRequireRecordScope($access, 'payments', (int) $payment['invoice_created_by']);
 
         $receiptStmt = $conn->prepare('SELECT receipt_number FROM payment_receipts WHERE payment_id = ? LIMIT 1');
         $receiptStmt->bind_param('i', $paymentId);

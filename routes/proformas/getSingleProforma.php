@@ -1,6 +1,7 @@
 <?php
 // routes/proformas/getSingleProforma.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 
 /**
@@ -19,12 +20,11 @@ try {
     }
 
     $userData         = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'proformas.view');
     $loggedInUserId   = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: You do not have permission to view proforma invoices.", 403);
-    }
 
     if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
         throw new Exception("A valid Proforma ID is required.", 400);
@@ -49,7 +49,7 @@ try {
             p.currency, p.exchange_rate,
             p.subtotal, p.discount_type, p.discount_value, p.discount_amount,
             p.taxable_amount, p.tax_amount, p.total_amount,
-            p.notes, p.status, p.created_at, p.updated_at
+            p.bank_details, p.notes, p.status, p.created_at, p.updated_at
         FROM proforma_invoices p
         JOIN clients c ON c.id = p.client_id
         LEFT JOIN users u ON u.id = p.created_by
@@ -71,7 +71,7 @@ try {
     $proformaStmt->close();
 
     // Sales can only view their own
-    if ($loggedInUserRole === 'sales' && (int)$proforma['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'proformas.view_all') && (int)$proforma['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You do not have permission to view this proforma.", 403);
     }
 
@@ -162,6 +162,7 @@ try {
             "tax_amount"       => (float)$proforma['tax_amount'],
             "total_amount"     => (float)$proforma['total_amount'],
             "notes"            => $proforma['notes'],
+            "bank_details" => readDocumentBank($proforma['bank_details']),
             "status"           => $proforma['status'],
             "items"            => $items,
             "created_at"       => $proforma['created_at'],

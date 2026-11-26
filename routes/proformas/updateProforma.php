@@ -1,6 +1,7 @@
 <?php
 // routes/proformas/updateProforma.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 
 /**
@@ -40,13 +41,12 @@ try {
     }
 
     $userData          = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'proformas.update');
     $loggedInUserId    = (int)$userData['id'];
     $loggedInUserRole  = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can update proforma invoices.", 403);
-    }
 
     $data = json_decode(file_get_contents("php://input"), true);
     if (!is_array($data)) {
@@ -61,12 +61,13 @@ try {
     // -------------------------------------------------------
     // 1. Verify proforma exists, is draft, and caller owns it
     // -------------------------------------------------------
+    $conn->begin_transaction();
     $checkStmt = $conn->prepare("
         SELECT p.*, c.company_name AS client_name, c.currency AS client_currency
         FROM proforma_invoices p
         JOIN clients c ON c.id = p.client_id
         WHERE p.id = ?
-        LIMIT 1
+        LIMIT 1 FOR UPDATE
     ");
     $checkStmt->bind_param("i", $proformaId);
     $checkStmt->execute();
@@ -79,7 +80,7 @@ try {
     if ($existing['status'] !== 'draft') {
         throw new Exception("Only draft proforma invoices can be edited. Current status: {$existing['status']}.", 409);
     }
-    if ($loggedInUserRole === 'sales' && (int)$existing['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'proformas.view_all') && (int)$existing['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You can only edit your own proforma invoices.", 403);
     }
 
@@ -265,7 +266,6 @@ try {
     // -------------------------------------------------------
     // 4. Transaction
     // -------------------------------------------------------
-    $conn->begin_transaction();
 
     try {
         // Update header
@@ -332,6 +332,7 @@ try {
         $logStmt->execute();
         $logStmt->close();
 
+        if (array_key_exists('bank_account_id', $data)) writeDocumentBank($conn, 'proforma_invoices', $proformaId, $data);
         $conn->commit();
 
         http_response_code(200);
@@ -356,6 +357,7 @@ try {
     }
 
 } catch (Exception $e) {
+    $conn->rollback();
     error_log("Update Proforma Error: " . $e->getMessage());
     http_response_code($e->getCode() ?: 500);
     echo json_encode(["status" => "failed", "message" => $e->getMessage()]);

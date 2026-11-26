@@ -16,10 +16,9 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'document_maintenance.view');
 
-    if (($user['role'] ?? '') !== 'super_admin') {
-        throw new Exception('Only an administrator can view document-check history.', 403);
-    }
 
     $runsResult = $conn->query(
         'SELECT id, trigger_source, started_at, completed_at, run_status,

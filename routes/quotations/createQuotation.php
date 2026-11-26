@@ -1,6 +1,7 @@
 <?php
 // routes/quotations/createQuotation.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
@@ -21,14 +22,13 @@ try {
 
     // Authenticate user
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'quotations.create');
     $loggedInUserId = (int)$userData['id'];
     $loggedInUserRole = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
     // Only Admin and Sales can create quotations
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can create quotations.", 403);
-    }
 
     // Read JSON payload
     $json = file_get_contents("php://input");
@@ -343,6 +343,7 @@ try {
         }
 
         $newQuotationId = $insertStmt->insert_id;
+        writeDocumentBank($conn, 'quotations', $newQuotationId, $data, false);
         $insertStmt->close();
 
         // -------------------------------------------------------

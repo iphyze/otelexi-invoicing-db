@@ -1,6 +1,7 @@
 <?php
 // routes/invoices/updateInvoice.php
 require_once __DIR__ . '/../../includes/connection.php';
+require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 
@@ -40,13 +41,12 @@ try {
     }
 
     $userData          = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'invoices.update');
     $loggedInUserId    = (int)$userData['id'];
     $loggedInUserRole  = $userData['role'];
     $loggedInUserEmail = $userData['email'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales'])) {
-        throw new Exception("Unauthorized: Only Admins or Sales staff can update invoices.", 403);
-    }
 
     $data = json_decode(file_get_contents("php://input"), true);
     if (!is_array($data)) throw new Exception("Invalid or missing JSON payload.", 400);
@@ -59,13 +59,14 @@ try {
     // -------------------------------------------------------
     // 1. Verify invoice exists and is draft
     // -------------------------------------------------------
+    $conn->begin_transaction();
     $checkStmt = $conn->prepare("
         SELECT i.*, c.company_name AS client_name, c.currency AS client_currency,
                c.payment_terms AS client_payment_terms
         FROM invoices i
         JOIN clients c ON c.id = i.client_id
         WHERE i.id = ?
-        LIMIT 1
+        LIMIT 1 FOR UPDATE
     ");
     $checkStmt->bind_param("i", $invoiceId);
     $checkStmt->execute();
@@ -76,7 +77,7 @@ try {
     if ($existing['status'] !== 'draft') {
         throw new Exception("Only draft invoices can be edited. Current status: {$existing['status']}.", 409);
     }
-    if ($loggedInUserRole === 'sales' && (int)$existing['created_by'] !== $loggedInUserId) {
+    if (!appHasPermission($access, 'invoices.view_all') && (int)$existing['created_by'] !== $loggedInUserId) {
         throw new Exception("Unauthorized: You can only edit your own invoices.", 403);
     }
 
@@ -260,7 +261,6 @@ try {
     // -------------------------------------------------------
     // 5. Transaction
     // -------------------------------------------------------
-    $conn->begin_transaction();
 
     try {
         $sql        = "UPDATE invoices SET " . implode(", ", $updateFields) . " WHERE id = ?";
@@ -324,6 +324,7 @@ try {
         $logStmt->execute();
         $logStmt->close();
 
+        if (array_key_exists('bank_account_id', $data)) writeDocumentBank($conn, 'invoices', $invoiceId, $data);
         $conn->commit();
 
         http_response_code(200);
@@ -350,6 +351,7 @@ try {
     }
 
 } catch (Exception $e) {
+    $conn->rollback();
     error_log("Update Invoice Error: " . $e->getMessage());
     http_response_code($e->getCode() ?: 500);
     echo json_encode(["status" => "failed", "message" => $e->getMessage()]);

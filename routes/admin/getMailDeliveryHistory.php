@@ -18,7 +18,9 @@ try {
     }
 
     $user = authenticateUser();
-    requireRole($user, [ROLE_SUPER_ADMIN], 'Only the Super Admin can view mail delivery history.');
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'mail_settings.view_delivery_history');
+
 
     global $conn;
     ensureMailTrackingTables($conn);

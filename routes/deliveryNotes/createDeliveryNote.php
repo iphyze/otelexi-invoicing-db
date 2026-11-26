@@ -21,11 +21,12 @@ try {
     }
 
     $user = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $user['id']);
+    appRequirePermission($access, 'delivery_notes.create');
     $userId = (int) $user['id'];
     $role = (string) $user['role'];
     $email = (string) $user['email'];
 
-    requireRole($user, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_SALES], 'Unauthorized: Only Admins or Sales users can create delivery notes.');
 
     $data = json_decode(file_get_contents('php://input'), true);
     if (!is_array($data)) {
@@ -38,6 +39,7 @@ try {
 
     $invoiceId = (int) $data['invoice_id'];
 
+    $conn->begin_transaction();
     $invoiceStmt = $conn->prepare(
         'SELECT i.id, i.invoice_number, i.client_id, i.created_by, i.status, i.stock_deducted,
                 c.company_name AS client_name, c.billing_address, c.shipping_address,
@@ -45,7 +47,7 @@ try {
          FROM invoices i
          JOIN clients c ON c.id = i.client_id
          WHERE i.id = ?
-         LIMIT 1'
+         LIMIT 1 FOR UPDATE'
     );
     $invoiceStmt->bind_param('i', $invoiceId);
     $invoiceStmt->execute();
@@ -56,7 +58,7 @@ try {
         throw new Exception('Invoice not found.', 404);
     }
 
-    if ($role === ROLE_SALES && (int) $invoice['created_by'] !== $userId) {
+    if (!appHasPermission($access, 'delivery_notes.view_all') && (int) $invoice['created_by'] !== $userId) {
         throw new Exception('Unauthorized: You can only create delivery notes for your own invoices.', 403);
     }
 
@@ -187,7 +189,6 @@ try {
     $receiverName = trimNullable($data['receiver_name'] ?? null);
     $notes = trimNullable($data['notes'] ?? null);
 
-    $conn->begin_transaction();
 
     try {
         $deliveryNoteNumber = nextDeliveryNoteNumber($conn);
@@ -293,6 +294,7 @@ try {
         throw $inner;
     }
 } catch (Throwable $error) {
+    $conn->rollback();
     error_log('Create Delivery Note Error: ' . $error->getMessage());
     $code = (int) $error->getCode();
     $clientError = in_array($code, [400, 403, 404, 405, 409, 422], true);

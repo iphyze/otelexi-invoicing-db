@@ -18,12 +18,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 // Authenticate user
  $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'clients.create');
  $loggedInUserId = (int)$userData['id'];
 
 // Only Admin and Sales can create clients
-if (!in_array($userData['role'], ['super_admin', 'admin', 'sales'])) {
-    throw new Exception("Access denied. Only Admins or Sales staff can create clients.", 403);
-}
 
 // Read JSON payload
  $json = file_get_contents("php://input");

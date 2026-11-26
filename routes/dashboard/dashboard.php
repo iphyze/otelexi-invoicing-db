@@ -75,12 +75,11 @@ try {
     }
 
     $userData = authenticateUser();
+    $access = appPermissionSnapshot($conn, (int) $userData['id']);
+    appRequirePermission($access, 'dashboard.view');
     $loggedInUserId = (int) $userData['id'];
     $loggedInUserRole = (string) $userData['role'];
 
-    if (!in_array($loggedInUserRole, ['super_admin', 'admin', 'sales', 'accounting'], true)) {
-        throw new Exception('Unauthorized.', 403);
-    }
 
     $requestedCurrency = strtoupper(trim((string) ($_GET['currency'] ?? 'NGN')));
     $currency = in_array($requestedCurrency, ['NGN', 'USD'], true) ? $requestedCurrency : 'NGN';
@@ -99,7 +98,7 @@ try {
      * Sales staff only see their own commercial documents and payments.
      * The ID is cast to integer before interpolation, so these fixed scopes are safe.
      */
-    $isSales = $loggedInUserRole === 'sales';
+    $isSales = !appHasPermission($access, 'dashboard.view_all');
     $invoiceScope = $isSales ? " AND i.created_by = {$loggedInUserId}" : '';
     $quotationScope = $isSales ? " AND q.created_by = {$loggedInUserId}" : '';
     $proformaScope = $isSales ? " AND pi.created_by = {$loggedInUserId}" : '';
@@ -478,7 +477,7 @@ try {
 
     $lowStockAlerts = [];
     $lowStockCount = 0;
-    if (in_array($loggedInUserRole, ['super_admin', 'admin', 'accounting'], true)) {
+    if (appHasPermission($access, 'dashboard.financial_summary')) {
         $lowStockCountStmt = $conn->prepare("
             SELECT COUNT(*) AS total
             FROM products
@@ -617,7 +616,7 @@ try {
                 'period' => $range,
                 'scope_label' => $isSales ? 'Your sales activity' : 'Company overview',
                 'unread_notifications' => $unreadNotifications,
-                'can_view_financial_reports' => in_array($loggedInUserRole, ['super_admin', 'admin', 'accounting'], true),
+                'can_view_financial_reports' => appHasPermission($access, 'dashboard.financial_summary'),
             ],
             'kpis' => [
                 'revenue' => [
