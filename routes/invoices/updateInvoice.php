@@ -2,6 +2,7 @@
 // routes/invoices/updateInvoice.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 
@@ -325,6 +326,7 @@ try {
         $logStmt->close();
 
         if (array_key_exists('bank_account_id', $data)) writeDocumentBank($conn, 'invoices', $invoiceId, $data);
+        writeDocumentTaxIdentifiers($conn, 'invoices', $invoiceId, $data, null, true);
         $conn->commit();
 
         http_response_code(200);

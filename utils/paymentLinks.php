@@ -41,7 +41,7 @@ function paymentLinkStatusLabel(string $status): string
     };
 }
 
-function paymentLinkResponse(array $row): array
+function paymentLinkResponse(array $row, bool $includeRecipient = true): array
 {
     $provider = (string) $row['provider'];
     $authorizationUrl = $row['authorization_url'] ?? null;
@@ -53,6 +53,7 @@ function paymentLinkResponse(array $row): array
         'client_id' => (int) $row['client_id'],
         'client_name' => $row['client_name'] ?? null,
         'client_email' => $row['client_email'] ?? null,
+        ...($includeRecipient ? ['recipient_email' => $row['recipient_email'] ?? null] : []),
         'provider' => $provider,
         'reference' => $row['reference'],
         'amount' => (float) $row['amount'],

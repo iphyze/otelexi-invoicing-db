@@ -2,6 +2,7 @@
 // routes/quotations/convertToProforma.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
@@ -267,7 +268,7 @@ try {
         // Lock the source quotation so two conversion requests cannot create
         // multiple downstream documents from the same quotation.
         $sourceLockStmt = $conn->prepare("
-            SELECT bank_details, status, created_by, expiry_date
+            SELECT bank_details, tax_identifiers, status, created_by, expiry_date
             FROM quotations
             WHERE id = ?
             FOR UPDATE
@@ -425,6 +426,7 @@ try {
 
         $newProformaId = $insertStmt->insert_id;
         writeDocumentBank($conn, 'proforma_invoices', $newProformaId, $data, false, $lockedQuotation);
+        writeDocumentTaxIdentifiers($conn, 'proforma_invoices', $newProformaId, $data, $lockedQuotation);
         $insertStmt->close();
 
         // -------------------------------------------------------

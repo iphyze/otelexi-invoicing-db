@@ -2,6 +2,7 @@
 // routes/invoices/createInvoice.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
@@ -321,6 +322,7 @@ try {
         }
         $newInvoiceId = $insertStmt->insert_id;
         writeDocumentBank($conn, 'invoices', $newInvoiceId, $data, true);
+        writeDocumentTaxIdentifiers($conn, 'invoices', $newInvoiceId, $data, null);
         $insertStmt->close();
 
         // Insert items

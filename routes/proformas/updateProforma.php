@@ -2,6 +2,7 @@
 // routes/proformas/updateProforma.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 
 /**
@@ -333,6 +334,7 @@ try {
         $logStmt->close();
 
         if (array_key_exists('bank_account_id', $data)) writeDocumentBank($conn, 'proforma_invoices', $proformaId, $data);
+        writeDocumentTaxIdentifiers($conn, 'proforma_invoices', $proformaId, $data, null, true);
         $conn->commit();
 
         http_response_code(200);

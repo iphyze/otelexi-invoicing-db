@@ -2,6 +2,7 @@
 // routes/proformas/getSingleProforma.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 
 /**
@@ -49,7 +50,7 @@ try {
             p.currency, p.exchange_rate,
             p.subtotal, p.discount_type, p.discount_value, p.discount_amount,
             p.taxable_amount, p.tax_amount, p.total_amount,
-            p.bank_details, p.notes, p.status, p.created_at, p.updated_at
+            p.bank_details, p.tax_identifiers, p.notes, p.status, p.created_at, p.updated_at
         FROM proforma_invoices p
         JOIN clients c ON c.id = p.client_id
         LEFT JOIN users u ON u.id = p.created_by
@@ -163,6 +164,7 @@ try {
             "total_amount"     => (float)$proforma['total_amount'],
             "notes"            => $proforma['notes'],
             "bank_details" => readDocumentBank($proforma['bank_details']),
+            "tax_identifiers" => readDocumentTaxIdentifiers($proforma['tax_identifiers']),
             "status"           => $proforma['status'],
             "items"            => $items,
             "created_at"       => $proforma['created_at'],

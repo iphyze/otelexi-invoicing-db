@@ -243,7 +243,7 @@ try {
         http_response_code(200);
         echo json_encode([
             "status"  => "success",
-            "message" => "Invoice finalized successfully. Stock has been deducted and invoice is now sent.",
+            "message" => "Invoice finalized successfully. Stock has been deducted and invoice is now pending payment.",
             "data"    => [
                 "id"                  => $invoiceId,
                 "invoice_number"      => $invoice['invoice_number'],

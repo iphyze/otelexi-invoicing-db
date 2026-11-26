@@ -5,6 +5,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/paymentCheckoutOptions.php';
 
 
 require_once __DIR__ . '/../../includes/connection.php';
@@ -33,7 +34,7 @@ try {
     $allowedFields = [
         'company_name', 'address', 'city', 'state', 'country',
         'phone', 'email', 'website', 'bank_name', 'account_name',
-        'account_number', 'bank_branch', 'vat_number', 'legal_footer', 'additional_bank_accounts',
+        'account_number', 'bank_branch', 'vat_number', 'national_tax_id', 'cac_id', 'legal_footer', 'additional_bank_accounts', 'paystack_checkout_enabled',
     ];
     $requiredIfProvided = ['company_name', 'address', 'city', 'state', 'phone', 'email'];
     $updateFields = [];
@@ -44,11 +45,14 @@ try {
         if (!in_array($key, $allowedFields, true)) {
             continue;
         }
-        if ($key === 'additional_bank_accounts') {
+        if ($key === 'paystack_checkout_enabled') {
+            $value = checkoutEnabledValue($value) ? '1' : '0';
+        } elseif ($key === 'additional_bank_accounts') {
             $value = json_encode(validateAdditionalBankAccounts($value), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         } elseif (in_array($key, ['bank_name','account_name','account_number','bank_branch'], true)) {
             $value = bankAccountFields([$key=>$value], 'default')[$key];
         }
+        if (in_array($key, ['vat_number','national_tax_id','cac_id'], true) && $value !== null && (!is_string($value) || strlen($value) > 100)) throw new Exception('Invalid company identifier.', 422);
         $value = is_string($value) ? trim($value) : $value;
         if (in_array($key, $requiredIfProvided, true) && $value === '') {
             throw new Exception("The field '{$key}' cannot be empty.", 422);
@@ -70,6 +74,9 @@ try {
     $current = $conn->query('SELECT * FROM company_settings ORDER BY id LIMIT 1 FOR UPDATE')->fetch_assoc();
     if (!$current) throw new Exception('Company settings not found.', 404);
     assertBankListUnchanged($current, $data);
+    if (array_key_exists('paystack_checkout_enabled', $data) && array_key_exists('expected_paystack_checkout_enabled', $data) && checkoutEnabledValue($current['paystack_checkout_enabled']) !== checkoutEnabledValue($data['expected_paystack_checkout_enabled'])) {
+        throw new Exception('Paystack checkout settings changed in another session. Reload Company Settings and try again.', 409);
+    }
     $settingsId = (int) $current['id'];
     $stmt = $conn->prepare('UPDATE company_settings SET ' . implode(', ', $updateFields) . ' WHERE id = ?');
     $types .= 'i';

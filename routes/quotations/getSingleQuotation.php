@@ -2,6 +2,7 @@
 // routes/quotations/getSingleQuotation.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 
 /**
@@ -65,7 +66,7 @@ try {
             q.taxable_amount,
             q.tax_amount, 
             q.total_amount, 
-            q.bank_details, q.notes, 
+            q.bank_details, q.tax_identifiers, q.notes, 
             q.status, 
             q.created_at,
             q.updated_at
@@ -192,6 +193,7 @@ try {
         "total_amount"     => (float)$quotation['total_amount'],
         "notes"            => $quotation['notes'],
             "bank_details" => readDocumentBank($quotation['bank_details']),
+            "tax_identifiers" => readDocumentTaxIdentifiers($quotation['tax_identifiers']),
         "status"           => $quotation['status'],
         "items"            => $items,
         "created_at"       => $quotation['created_at'],

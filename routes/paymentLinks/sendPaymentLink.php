@@ -35,8 +35,9 @@ try {
     if (!in_array((string) $link['status'], ['pending', 'processing'], true)) {
         throw new Exception('Only active payment links can be emailed.', 409);
     }
-    if (!isDeliverableEmail((string) $link['client_email'])) {
-        throw new Exception('The client email address is invalid or missing.', 422);
+    $recipientEmail = (string) ($link['recipient_email'] ?? $link['client_email']);
+    if (!isDeliverableEmail($recipientEmail)) {
+        throw new Exception('The payment request recipient email address is invalid or missing.', 422);
     }
 
     $mailProvider = requestedMailProviderFromRequest();
@@ -60,15 +61,15 @@ try {
     ], $company['company_name'] ?? 'Otelex Hospitality Supplies Ltd');
 
     sendMail(
-        (string) $link['client_email'],
+        $recipientEmail,
         (string) $link['client_name'],
         "Payment Request for {$link['invoice_number']}",
         $body,
         provider: $mailProvider
     );
-    logFinancialAction($conn, (int) $user['id'], 'payment_link.sent', 'PaymentLink', $id, "{$user['email']} emailed payment link {$link['reference']} to {$link['client_email']}.");
+    logFinancialAction($conn, (int) $user['id'], 'payment_link.sent', 'PaymentLink', $id, "{$user['email']} emailed payment link {$link['reference']} to {$recipientEmail}.");
 
-    echo json_encode(['status' => 'success', 'message' => 'Payment link emailed to the client successfully.', 'data' => paymentLinkResponse(fetchPaymentLink($conn, $id))]);
+    echo json_encode(['status' => 'success', 'message' => 'Payment link emailed successfully.', 'data' => paymentLinkResponse(fetchPaymentLink($conn, $id))]);
 } catch (Throwable $e) {
     error_log('Send Payment Link Error: ' . $e->getMessage());
     $code = (int) $e->getCode();

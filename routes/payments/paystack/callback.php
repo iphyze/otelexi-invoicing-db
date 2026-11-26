@@ -37,7 +37,7 @@ try {
         'status' => 'success',
         'message' => $status === 'paid' ? 'Payment confirmed successfully.' : 'Payment status checked.',
         'data' => [
-            'payment_link' => is_array($link) ? paymentLinkResponse($link) : null,
+            'payment_link' => is_array($link) ? paymentLinkResponse($link, false) : null,
         ],
     ]);
 } catch (Throwable $e) {

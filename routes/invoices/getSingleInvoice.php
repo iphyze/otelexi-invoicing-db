@@ -2,6 +2,7 @@
 // routes/invoices/getSingleInvoice.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../includes/roles.php';
 
@@ -53,7 +54,7 @@ try {
             i.subtotal, i.discount_type, i.discount_value, i.discount_amount,
             i.taxable_amount, i.tax_amount, i.total_amount,
             i.amount_paid, i.credited_amount, i.refunded_amount, i.balance_due,
-            i.payment_terms, i.footer_text, i.bank_details, i.notes, i.reversal_reason,
+            i.payment_terms, i.footer_text, i.bank_details, i.tax_identifiers, i.notes, i.reversal_reason,
             i.reversed_by, ur.name AS reversed_by_name, i.reversed_at,
             i.status, i.stock_deducted,
             i.reminder_count, i.last_reminder_at, i.next_reminder_at,
@@ -406,6 +407,7 @@ try {
             "footer_text"    => $invoice['footer_text'],
             "notes"          => $invoice['notes'],
             "bank_details" => readDocumentBank($invoice['bank_details']),
+            "tax_identifiers" => readDocumentTaxIdentifiers($invoice['tax_identifiers']),
             "reversal_reason"=> $invoice['reversal_reason'],
             "reversed_by"    => $invoice['reversed_by'] ? ["id" => (int)$invoice['reversed_by'], "name" => $invoice['reversed_by_name']] : null,
             "reversed_at"    => $invoice['reversed_at'],

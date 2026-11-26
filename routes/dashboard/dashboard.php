@@ -290,7 +290,7 @@ try {
 
     $statusBase = [
         'draft' => ['label' => 'Draft', 'count' => 0, 'amount' => 0.00],
-        'sent' => ['label' => 'Sent', 'count' => 0, 'amount' => 0.00],
+        'sent' => ['label' => 'Pending', 'count' => 0, 'amount' => 0.00],
         'partial' => ['label' => 'Partial', 'count' => 0, 'amount' => 0.00],
         'paid' => ['label' => 'Paid', 'count' => 0, 'amount' => 0.00],
         'overdue' => ['label' => 'Overdue', 'count' => 0, 'amount' => 0.00],
@@ -477,7 +477,7 @@ try {
 
     $lowStockAlerts = [];
     $lowStockCount = 0;
-    if (appHasPermission($access, 'dashboard.financial_summary')) {
+    if (appHasPermission($access, 'products.view_low_stock')) {
         $lowStockCountStmt = $conn->prepare("
             SELECT COUNT(*) AS total
             FROM products

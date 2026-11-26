@@ -19,7 +19,7 @@ function portalPublicStatusLabel(string $status): string
 {
     return match ($status) {
         'draft' => 'Draft',
-        'sent' => 'Sent',
+        'sent' => 'Pending',
         'partial' => 'Partially Paid',
         'paid' => 'Paid',
         'overdue' => 'Overdue',

@@ -2,6 +2,7 @@
 // routes/quotations/updateQuotation.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 
 /**
@@ -422,6 +423,7 @@ try {
         $logStmt->close();
 
         if (array_key_exists('bank_account_id', $data)) writeDocumentBank($conn, 'quotations', $quotationId, $data);
+        writeDocumentTaxIdentifiers($conn, 'quotations', $quotationId, $data, null, true);
         $conn->commit();
 
         // -------------------------------------------------------

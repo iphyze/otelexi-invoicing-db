@@ -2,6 +2,7 @@
 // routes/quotations/createQuotation.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
@@ -344,6 +345,7 @@ try {
 
         $newQuotationId = $insertStmt->insert_id;
         writeDocumentBank($conn, 'quotations', $newQuotationId, $data, false);
+        writeDocumentTaxIdentifiers($conn, 'quotations', $newQuotationId, $data, null);
         $insertStmt->close();
 
         // -------------------------------------------------------

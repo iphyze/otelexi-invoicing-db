@@ -2,6 +2,7 @@
 // routes/proformas/createProforma.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
@@ -309,6 +310,7 @@ try {
         }
         $newProformaId = $insertStmt->insert_id;
         writeDocumentBank($conn, 'proforma_invoices', $newProformaId, $data, true);
+        writeDocumentTaxIdentifiers($conn, 'proforma_invoices', $newProformaId, $data, null);
         $insertStmt->close();
 
         // Insert items

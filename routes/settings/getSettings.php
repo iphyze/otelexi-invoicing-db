@@ -5,6 +5,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/paymentCheckoutOptions.php';
 
 
 require_once __DIR__ . '/../../includes/connection.php';
@@ -20,14 +21,23 @@ try {
     }
     $user = authenticateUser();
     $access = appPermissionSnapshot($conn, (int) $user['id']);
-    if (($_GET['bank_accounts_only'] ?? '') === '1') {
+    if (($_GET['payment_checkout_only'] ?? '') === '1') {
+        appRequirePermission($access, 'payment_links.create');
+        echo json_encode(['status'=>'success','data'=>['paystack_checkout_enabled'=>paymentCheckoutEnabled($conn)]]);
+        return;
+    }
+    if (($_GET['bank_accounts_only'] ?? '') === '1' || ($_GET['tax_identifiers_only'] ?? '') === '1') {
         $allowed = false;
         foreach (['invoices.create','invoices.update','quotations.create','quotations.update','proformas.create','proformas.update','company_settings.view','company_settings.document_defaults'] as $permission) {
             if (appHasPermission($access, $permission)) { $allowed = true; break; }
         }
         if (!$allowed) throw new Exception('Permission denied.', 403);
         $row = $conn->query('SELECT * FROM company_settings ORDER BY id LIMIT 1')->fetch_assoc() ?: [];
-        echo json_encode(['status'=>'success','data'=>companyDocumentBanks($row)]);
+        if (($_GET['tax_identifiers_only'] ?? '') === '1') {
+            echo json_encode(['status'=>'success','data'=>array_intersect_key($row, array_flip(['national_tax_id','cac_id','vat_number']))]);
+        } else {
+            echo json_encode(['status'=>'success','data'=>companyDocumentBanks($row)]);
+        }
         return;
     }
     if (!appHasPermission($access, 'company_settings.view')) appRequirePermission($access, 'company_settings.document_defaults');

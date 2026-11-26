@@ -2,6 +2,7 @@
 // routes/quotations/convertToInvoice.php
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
+require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
@@ -276,7 +277,7 @@ try {
         // Lock the source quotation so concurrent conversion requests cannot
         // create multiple proformas/invoices from the same quotation.
         $sourceLockStmt = $conn->prepare("
-            SELECT bank_details, status, created_by, expiry_date
+            SELECT bank_details, tax_identifiers, status, created_by, expiry_date
             FROM quotations
             WHERE id = ?
             FOR UPDATE
@@ -443,6 +444,7 @@ try {
 
         $newInvoiceId = $insertStmt->insert_id;
         writeDocumentBank($conn, 'invoices', $newInvoiceId, $data, false, $lockedQuotation);
+        writeDocumentTaxIdentifiers($conn, 'invoices', $newInvoiceId, $data, $lockedQuotation);
         $insertStmt->close();
 
         // -------------------------------------------------------

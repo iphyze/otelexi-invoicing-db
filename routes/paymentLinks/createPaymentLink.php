@@ -10,6 +10,7 @@ require_once __DIR__ . '/../../cron/notificationHelper.php';
 require_once __DIR__ . '/../../includes/roles.php';
 require_once __DIR__ . '/../../utils/paymentLinks.php';
 require_once __DIR__ . '/../../utils/paystackClient.php';
+require_once __DIR__ . '/../../utils/paymentCheckoutOptions.php';
 require_once __DIR__ . '/../../utils/mailer.php';
 require_once __DIR__ . '/../../utils/emailTemplates.php';
 
@@ -65,6 +66,9 @@ try {
     }
     appRequireRecordScope($access, 'payment_links', (int) $invoice['invoice_created_by']);
     if ($sendEmail) appRequirePermission($access, 'payment_links.send');
+    if ($provider === 'paystack' && !paymentCheckoutEnabled($conn, true)) throw new Exception('Paystack Checkout is disabled. Choose Manual Payment Request.', 409);
+    $recipientEmail = $sendEmail ? paymentRecipientEmail($data, (string) $invoice['client_email']) : null;
+    $checkoutEmail = $recipientEmail ?? (string) $invoice['client_email'];
 
     if (!in_array((string) $invoice['status'], ['sent', 'partial', 'overdue'], true)) {
         throw new Exception('Payment links can only be created for active outstanding invoices.', 409);
@@ -84,8 +88,8 @@ try {
         if (strtoupper((string) $invoice['currency']) !== 'NGN' && !configBool('PAYSTACK_ALLOW_NON_NGN', false)) {
             throw new Exception('Paystack is currently enabled for NGN invoices only. Set PAYSTACK_ALLOW_NON_NGN=true only after confirming your Paystack account supports that currency.', 422);
         }
-        if (!isDeliverableEmail((string) $invoice['client_email'])) {
-            throw new Exception('The client must have a valid email address before a Paystack checkout link can be created.', 422);
+        if (!isDeliverableEmail($checkoutEmail)) {
+            throw new Exception('A valid email address is required to create a Paystack checkout link.', 422);
         }
     }
 
@@ -106,7 +110,7 @@ try {
     if ($provider === 'paystack') {
         $callbackUrl = paystackCallbackUrl($reference);
         $payload = [
-            'email' => (string) $invoice['client_email'],
+            'email' => $checkoutEmail,
             'amount' => (string) paystackAmountToSubunit($amount),
             'currency' => (string) $invoice['currency'],
             'reference' => $reference,
@@ -141,12 +145,12 @@ try {
         'INSERT INTO payment_links
             (invoice_id, client_id, provider, reference, amount, currency, status,
              authorization_url, access_code, provider_reference, provider_status, gateway_response,
-             expires_at, metadata, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+             expires_at, metadata, recipient_email, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
     $metadataJson = json_encode($metadata);
     $stmt->bind_param(
-        'iissdsssssssssi',
+        'iissdssssssssssi',
         $invoice['id'],
         $invoice['client_id'],
         $provider,
@@ -161,6 +165,7 @@ try {
         $gatewayResponse,
         $expiresAt,
         $metadataJson,
+        $recipientEmail,
         $user['id']
     );
     $stmt->execute();
@@ -183,10 +188,6 @@ try {
 
     if ($sendEmail && $paymentLink) {
         try {
-            if (!isDeliverableEmail((string) $invoice['client_email'])) {
-                throw new RuntimeException('The client email address is invalid or missing.');
-            }
-
             $company = fetchCompanyPaymentSettings($conn);
             $body = emailPaymentLinkDelivery([
                 'provider' => $paymentLink['provider'],
@@ -206,14 +207,14 @@ try {
             ], $company['company_name'] ?? 'Otelex Hospitality Supplies Ltd');
 
             sendMail(
-                (string) $invoice['client_email'],
+                $recipientEmail,
                 (string) $invoice['client_name'],
                 "Payment Request for {$invoice['invoice_number']}",
                 $body,
                 provider: $mailProvider
             );
             $emailSent = true;
-            logFinancialAction($conn, (int) $user['id'], 'payment_link.sent', 'PaymentLink', $paymentLinkId, "{$user['email']} emailed payment link {$reference} to {$invoice['client_email']}.");
+            logFinancialAction($conn, (int) $user['id'], 'payment_link.sent', 'PaymentLink', $paymentLinkId, "{$user['email']} emailed payment link {$reference} to {$recipientEmail}.");
         } catch (Throwable $mailError) {
             $emailWarning = 'Payment request was created, but the email could not be sent. You can resend it from the payment request actions after checking the email settings.';
             error_log('Payment Link Email Warning: ' . $mailError->getMessage());
@@ -232,8 +233,8 @@ try {
     ]);
 
     $message = $provider === 'paystack'
-        ? ($emailSent ? 'Paystack checkout link created and emailed to the client.' : 'Paystack checkout link created successfully.')
-        : ($emailSent ? 'Manual payment request created and emailed to the client.' : 'Manual payment request created successfully.');
+        ? ($emailSent ? 'Paystack checkout link created and emailed successfully.' : 'Paystack checkout link created successfully.')
+        : ($emailSent ? 'Manual payment request created and emailed successfully.' : 'Manual payment request created successfully.');
 
     if ($emailWarning !== null) {
         $message .= ' ' . $emailWarning;
