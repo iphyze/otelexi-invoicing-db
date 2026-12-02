@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
+require_once __DIR__ . '/../../utils/documentNumbering.php';
 
 /**
  * PUT /quotations/{id}
@@ -83,6 +84,8 @@ try {
     // 3. Handle Items Update (Full Replace Strategy)
     // -------------------------------------------------------
     // If items array is provided, we delete all existing items and insert new ones
+    otNumberingGuardEdit($existingQuotation, $data, 'quotation');
+
     $hasItemsUpdate = isset($data['items']) && is_array($data['items']);
     $validatedItems = [];
 

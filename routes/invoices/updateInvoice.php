@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
+require_once __DIR__ . '/../../utils/documentNumbering.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 
 /**
@@ -85,6 +86,8 @@ try {
     // -------------------------------------------------------
     // 2. Items update (full replace if provided)
     // -------------------------------------------------------
+    otNumberingGuardEdit($existing, $data, 'invoice');
+
     $hasItemsUpdate = isset($data['items']) && is_array($data['items']);
     $validatedItems = [];
 

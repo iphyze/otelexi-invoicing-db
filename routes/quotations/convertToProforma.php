@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
+require_once __DIR__ . '/../../utils/documentNumberingAdmin.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
 /**
@@ -252,9 +253,11 @@ try {
     $notes = isset($data['notes']) ? trim($data['notes']) : $quotation['notes'];
 
     // Issue date
-    $issueDate = isset($data['issue_date']) && DateTime::createFromFormat('Y-m-d', trim($data['issue_date']))
-        ? trim($data['issue_date'])
-        : date('Y-m-d');
+    if (array_key_exists('issue_date', $data) && !is_string($data['issue_date'])) {
+        throw new InvalidArgumentException('Invalid issue date.',422);
+    }
+    $issueDate = isset($data['issue_date']) ? trim($data['issue_date']) : date('Y-m-d');
+    otNumberingYear($issueDate);
 
     // Expiry date (same 14-day rule)
     $expiryDate = date('Y-m-d', strtotime($issueDate . ' + 14 days'));
@@ -262,13 +265,13 @@ try {
     // -------------------------------------------------------
     // 6. Generate Proforma Number & Create Record (Transaction)
     // -------------------------------------------------------
-    $conn->begin_transaction();
+    $numberingTx = OtNumberingTransaction::begin($conn);
 
     try {
         // Lock the source quotation so two conversion requests cannot create
         // multiple downstream documents from the same quotation.
         $sourceLockStmt = $conn->prepare("
-            SELECT bank_details, tax_identifiers, status, created_by, expiry_date
+            SELECT client_id, bank_details, tax_identifiers, status, created_by, expiry_date
             FROM quotations
             WHERE id = ?
             FOR UPDATE
@@ -339,39 +342,10 @@ try {
             throw new Exception("Unauthorized: You can only convert your own quotations.", 403);
         }
 
-        $currentYear = (int)date('Y');
-
-        // Get next sequence for proforma
-        $seqCheck = $conn->prepare("
-            SELECT id, last_sequence
-            FROM document_number_sequences
-            WHERE doc_type = 'proforma' AND year = ?
-            FOR UPDATE
-        ");
-        $seqCheck->bind_param("i", $currentYear);
-        $seqCheck->execute();
-        $seqResult = $seqCheck->get_result();
-
-        if ($seqResult->num_rows > 0) {
-            $seqRow       = $seqResult->fetch_assoc();
-            $nextSequence = (int)$seqRow['last_sequence'] + 1;
-            $seqId        = (int)$seqRow['id'];
-
-            $seqUpdate = $conn->prepare("UPDATE document_number_sequences SET last_sequence = ? WHERE id = ?");
-            $seqUpdate->bind_param("ii", $nextSequence, $seqId);
-            $seqUpdate->execute();
-            $seqUpdate->close();
-        } else {
-            $nextSequence = 1;
-            $seqInsert = $conn->prepare("INSERT INTO document_number_sequences (doc_type, year, last_sequence) VALUES ('proforma', ?, ?)");
-            $seqInsert->bind_param("ii", $currentYear, $nextSequence);
-            $seqInsert->execute();
-            $seqInsert->close();
+        if ((int)$lockedQuotation['client_id'] !== (int)$quotation['client_id']) {
+            throw new RuntimeException('Source client changed. Reload the document and retry.', 409);
         }
-        $seqCheck->close();
-
-        // Format: PRO/2026/001
-        $proformaNumber = "PRO/" . $currentYear . "/" . str_pad($nextSequence, 3, '0', STR_PAD_LEFT);
+        $proformaNumber = $numberingTx->allocate($loggedInUserId, (int)$lockedQuotation['client_id'], 'proforma', $issueDate);
 
         // Insert proforma invoice
         // Columns: proforma_number, quotation_id, client_id, created_by,
@@ -531,7 +505,7 @@ try {
         $logStmt2->execute();
         $logStmt2->close();
 
-        $conn->commit();
+        $numberingTx->commit();
 
         createNotificationSafe($conn, [
             'user_ids' => [(int) $quotation['created_by']],
@@ -578,15 +552,11 @@ try {
                 ]
             ]
         ]);
-    } catch (Exception $e) {
-        $conn->rollback();
+    } catch (Throwable $e) {
+        $numberingTx->rollback();
         throw $e;
     }
-} catch (Exception $e) {
+} catch (Throwable $e) {
     error_log("Convert Quotation to Proforma Error: " . $e->getMessage());
-    http_response_code($e->getCode() ?: 500);
-    echo json_encode([
-        "status"  => "failed",
-        "message" => $e->getMessage()
-    ]);
+    otNumAdminError($e, 'Document operation failed. Please try again.');
 }

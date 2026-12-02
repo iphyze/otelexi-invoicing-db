@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
+require_once __DIR__ . '/../../utils/documentNumberingAdmin.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
 /**
@@ -55,7 +56,11 @@ try {
     // -------------------------------------------------------
     // 2. Validate & Prepare Document-Level Fields
     // -------------------------------------------------------
+    if (array_key_exists('issue_date', $data) && !is_string($data['issue_date'])) {
+        throw new InvalidArgumentException('Invalid issue date.',422);
+    }
     $issueDate = isset($data['issue_date']) ? trim($data['issue_date']) : date('Y-m-d');
+    otNumberingYear($issueDate);
 
     // Validate date format
     if (!DateTime::createFromFormat('Y-m-d', $issueDate)) {
@@ -257,52 +262,10 @@ try {
     // -------------------------------------------------------
     // 6. Generate Document Number (Inside Transaction)
     // -------------------------------------------------------
-    $conn->begin_transaction();
+    $numberingTx = OtNumberingTransaction::begin($conn);
 
     try {
-        $currentYear = date('Y');
-
-        // Check if sequence exists for this year
-        $seqCheck = $conn->prepare("
-            SELECT id, last_sequence 
-            FROM document_number_sequences 
-            WHERE doc_type = 'quotation' AND year = ? 
-            FOR UPDATE
-        ");
-        $seqCheck->bind_param("i", $currentYear);
-        $seqCheck->execute();
-        $seqResult = $seqCheck->get_result();
-
-        if ($seqResult->num_rows > 0) {
-            $seqRow = $seqResult->fetch_assoc();
-            $nextSequence = (int)$seqRow['last_sequence'] + 1;
-            $seqId = (int)$seqRow['id'];
-
-            // Update existing sequence
-            $seqUpdate = $conn->prepare("
-                UPDATE document_number_sequences 
-                SET last_sequence = ? 
-                WHERE id = ?
-            ");
-            $seqUpdate->bind_param("ii", $nextSequence, $seqId);
-            $seqUpdate->execute();
-            $seqUpdate->close();
-        } else {
-            $nextSequence = 1;
-
-            // Insert new sequence
-            $seqInsert = $conn->prepare("
-                INSERT INTO document_number_sequences (doc_type, year, last_sequence) 
-                VALUES ('quotation', ?, ?)
-            ");
-            $seqInsert->bind_param("ii", $currentYear, $nextSequence);
-            $seqInsert->execute();
-            $seqInsert->close();
-        }
-        $seqCheck->close();
-
-        // Format: QUO/2026/001
-        $quotationNumber = "QUO/" . $currentYear . "/" . str_pad($nextSequence, 3, '0', STR_PAD_LEFT);
+        $quotationNumber = $numberingTx->allocate($loggedInUserId, $clientId, 'quotation', $issueDate);
 
         // -------------------------------------------------------
         // 7. Insert Quotation
@@ -410,7 +373,7 @@ try {
         $logStmt->close();
 
         // Commit transaction
-        $conn->commit();
+        $numberingTx->commit();
 
         createNotificationSafe($conn, [
             'user_ids' => [$loggedInUserId],
@@ -462,15 +425,11 @@ try {
                 "created_at"       => $newQuotation['created_at']
             ]
         ]);
-    } catch (Exception $e) {
-        $conn->rollback();
+    } catch (Throwable $e) {
+        $numberingTx->rollback();
         throw $e;
     }
-} catch (Exception $e) {
+} catch (Throwable $e) {
     error_log("Create Quotation Error: " . $e->getMessage());
-    http_response_code($e->getCode() ?: 500);
-    echo json_encode([
-        "status"  => "failed",
-        "message" => $e->getMessage()
-    ]);
+    otNumAdminError($e, 'Document operation failed. Please try again.');
 }

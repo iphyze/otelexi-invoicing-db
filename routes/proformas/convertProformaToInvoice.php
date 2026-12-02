@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
+require_once __DIR__ . '/../../utils/documentNumberingAdmin.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
@@ -247,9 +248,11 @@ try {
         throw new Exception("Invalid payment_terms. Use due_on_receipt, net_7, net_15, or net_30.", 422);
     }
 
-    $issueDate = isset($data['issue_date']) && DateTime::createFromFormat('Y-m-d', trim($data['issue_date']))
-        ? trim($data['issue_date'])
-        : date('Y-m-d');
+    if (array_key_exists('issue_date', $data) && !is_string($data['issue_date'])) {
+        throw new InvalidArgumentException('Invalid issue date.',422);
+    }
+    $issueDate = isset($data['issue_date']) ? trim($data['issue_date']) : date('Y-m-d');
+    otNumberingYear($issueDate);
 
     $dueDate = calculatePaymentDueDate($issueDate, $paymentTerms);
 
@@ -270,13 +273,13 @@ try {
     // -------------------------------------------------------
     // 5. Transaction: generate invoice number, insert records
     // -------------------------------------------------------
-    $conn->begin_transaction();
+    $numberingTx = OtNumberingTransaction::begin($conn);
 
     try {
         // Lock the source proforma to prevent duplicate invoices when users
         // double-submit or two requests reach the API at the same time.
         $sourceLockStmt = $conn->prepare("
-            SELECT bank_details, tax_identifiers, status, created_by, quotation_id, expiry_date
+            SELECT client_id, bank_details, tax_identifiers, status, created_by, quotation_id, expiry_date
             FROM proforma_invoices
             WHERE id = ?
             FOR UPDATE
@@ -370,36 +373,10 @@ try {
         // locked source row rather than the earlier unlocked snapshot.
         $linkedQuotationId = $lockedQuotationId;
 
-        $currentYear = (int)date('Y');
-
-        $seqCheck = $conn->prepare("
-            SELECT id, last_sequence
-            FROM document_number_sequences
-            WHERE doc_type = 'invoice' AND year = ?
-            FOR UPDATE
-        ");
-        $seqCheck->bind_param("i", $currentYear);
-        $seqCheck->execute();
-        $seqResult = $seqCheck->get_result();
-
-        if ($seqResult->num_rows > 0) {
-            $seqRow       = $seqResult->fetch_assoc();
-            $nextSequence = (int)$seqRow['last_sequence'] + 1;
-            $seqId        = (int)$seqRow['id'];
-            $seqUpdate    = $conn->prepare("UPDATE document_number_sequences SET last_sequence = ? WHERE id = ?");
-            $seqUpdate->bind_param("ii", $nextSequence, $seqId);
-            $seqUpdate->execute();
-            $seqUpdate->close();
-        } else {
-            $nextSequence = 1;
-            $seqInsert    = $conn->prepare("INSERT INTO document_number_sequences (doc_type, year, last_sequence) VALUES ('invoice', ?, ?)");
-            $seqInsert->bind_param("ii", $currentYear, $nextSequence);
-            $seqInsert->execute();
-            $seqInsert->close();
+        if ((int)$lockedProforma['client_id'] !== (int)$proforma['client_id']) {
+            throw new RuntimeException('Source client changed. Reload the document and retry.', 409);
         }
-        $seqCheck->close();
-
-        $invoiceNumber = "INV/" . $currentYear . "/" . str_pad($nextSequence, 3, '0', STR_PAD_LEFT);
+        $invoiceNumber = $numberingTx->allocate($loggedInUserId, (int)$lockedProforma['client_id'], 'invoice', $issueDate);
 
         $clientIdVar = (int)$proforma['client_id'];
 
@@ -534,7 +511,7 @@ try {
         $logStmt2->execute();
         $logStmt2->close();
 
-        $conn->commit();
+        $numberingTx->commit();
 
         createNotificationSafe($conn, [
             'user_ids' => [(int) $proforma['created_by']],
@@ -588,14 +565,13 @@ try {
             ]
         ]);
 
-    } catch (Exception $e) {
-        $conn->rollback();
+    } catch (Throwable $e) {
+        $numberingTx->rollback();
         throw $e;
     }
 
-} catch (Exception $e) {
+} catch (Throwable $e) {
     error_log("Convert Proforma to Invoice Error: " . $e->getMessage());
-    http_response_code($e->getCode() ?: 500);
-    echo json_encode(["status" => "failed", "message" => $e->getMessage()]);
+    otNumAdminError($e, 'Document operation failed. Please try again.');
 }
 ?>

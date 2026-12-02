@@ -1,0 +1,54 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../../includes/connection.php';
+require_once __DIR__.'/../../includes/authMiddleware.php';
+require_once __DIR__.'/../../utils/documentNumberingAdmin.php';
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+date_default_timezone_set('Africa/Lagos');
+try {
+    if (($_SERVER['REQUEST_METHOD']??'') !== 'GET') throw new RuntimeException('Method not allowed.',405);
+    $user=authenticateUser(); $actor=(int)$user['id']; $access=appPermissionSnapshot($conn,$actor);
+    $type=$_GET['type']??'';
+    if (!is_string($type) || !in_array($type, OT_NUM_TYPES, true)) throw new InvalidArgumentException('Invalid document type.',422);
+    $module=['quotation'=>'quotations','proforma'=>'proformas','invoice'=>'invoices'][$type];
+    $source=$_GET['source_type']??null;
+    if ($source!==null && !is_string($source)) throw new InvalidArgumentException('Invalid source type.',422);
+    $date=$_GET['issue_date']??date('Y-m-d');
+    if (!is_string($date)) throw new InvalidArgumentException('Invalid issue date.',422);
+    $year=otNumberingYear($date);
+    $conn->begin_transaction(MYSQLI_TRANS_START_READ_ONLY);
+    try {
+        if ($source===null) {
+            appRequirePermission($access,$module.'.create');
+            $client=otNumPositive($_GET['client_id']??null,'Client ID');
+            $record=otNumRow($conn,'SELECT id,is_active FROM clients WHERE id=?',[$client]);
+            if (!$record || !(int)$record['is_active']) throw new RuntimeException('Active client not found.',404);
+        } else {
+            // Conversion permissions and ownership, exactly as the corresponding write routes.
+            $conversion=match($source.':'.$type) {
+                'quotation:proforma'=>['quotations','quotations.convert_proforma','quotations.view_all',['draft','sent','accepted']],
+                'quotation:invoice'=>['quotations','quotations.convert_invoice','quotations.view_all',['draft','sent','accepted']],
+                'proforma:invoice'=>['proforma_invoices','proformas.convert_invoice','proformas.view_all',['draft','sent','approved']],
+                default=>throw new InvalidArgumentException('Invalid document conversion.',422),
+            };
+            [$table,$permission,$all,$statuses]=$conversion;
+            appRequirePermission($access,$permission);
+            $id=otNumPositive($_GET['source_id']??null,'Source ID');
+            $record=otNumRow($conn,"SELECT client_id,created_by,status,expiry_date FROM $table WHERE id=?",[$id]);
+            if (!$record) throw new RuntimeException('Source document not found.',404);
+            if (!appHasPermission($access,$all) && (int)$record['created_by']!==$actor) throw new RuntimeException('You cannot convert this document.',403);
+            if (!in_array($record['status'],$statuses,true) || ($record['status']==='sent' && !empty($record['expiry_date']) && $record['expiry_date']<date('Y-m-d'))) throw new RuntimeException('Source document is not eligible for conversion.',409);
+            $client=(int)$record['client_id'];
+        }
+        $config=otNumConfiguration($conn,$client);
+        $profile=$config['profiles'][$type];
+        $custom=$profile['mode']==='custom';
+        if ($custom && $config['code']===null) throw new RuntimeException('Client numbering code is missing.');
+        $floor=otNumReadFloor($conn,$custom?$client:0,$type,$custom?otNumberingPeriod($profile['rollover'],$year):$year);
+        $next=$floor['next'];
+        $result=['number'=>$next===null?null:otNumberingFormat($type,$custom?$config['code']:null,$year,$next),'mode'=>$profile['mode'],'issue_date'=>$date];
+        $conn->commit();
+    } catch(Throwable $e) { $conn->rollback(); throw $e; }
+    echo json_encode(['status'=>'success','data'=>$result],JSON_THROW_ON_ERROR);
+} catch(Throwable $e) { otNumAdminError($e,'Document number preview is unavailable.'); }

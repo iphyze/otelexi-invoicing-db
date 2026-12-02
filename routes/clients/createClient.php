@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
+require_once __DIR__ . '/../../utils/documentNumberingAdmin.php';
 
 /**
  * POST /clients
@@ -80,6 +81,7 @@ if (isset($data['payment_terms']) && !isValidPaymentTerm($data['payment_terms'])
  $paymentTerms   = $data['payment_terms'] ?? 'due_on_receipt';
 
 try {
+    $numbering = array_key_exists('document_numbering', $data) ? otNumAdminPayload($data['document_numbering']) : null;
     // -------------------------------------------------------
     // FAST-FAIL UI CHECKS (For better User Experience)
     // -------------------------------------------------------
@@ -125,27 +127,13 @@ try {
         $email, $phone, $taxId, $currency, $paymentTerms, $loggedInUserId
     );
 
-    if (!$stmt->execute()) {
-        // -------------------------------------------------------
-        // THE BULLETPROOF SAFETY NET
-        // -------------------------------------------------------
-        // 1062 is the MySQL error code for "Duplicate Entry"
-        if ($stmt->errno === 1062) {
-            http_response_code(409);
-            echo json_encode([
-                "status" => "Failed", 
-                "message" => "This client already exists. A matching email, or identical Company Name & Phone number was found."
-            ]);
-            $stmt->close();
-            exit;
-        }
-        
-        error_log("DB Execute Error (Create Client): " . $stmt->error); 
-        throw new Exception("Failed to save client to the database.", 500);
-    }
-
-    $newClientId = $stmt->insert_id;
-    $stmt->close();
+    $newClientId = OtNumberingTransaction::run($conn, function($tx) use ($conn,$stmt,$numbering,$loggedInUserId) {
+        if (!$stmt->execute()) throw new RuntimeException('Failed to save client.',500);
+        $id = (int)$stmt->insert_id;
+        $stmt->close();
+        if ($numbering !== null) otNumApplyClient($conn,$tx,$loggedInUserId,$id,$numbering,true);
+        return $id;
+    });
 
     // Fetch the newly created client to return it
     $result = $conn->query("SELECT * FROM clients WHERE id = $newClientId");
@@ -158,12 +146,7 @@ try {
         "data" => $newClient
     ]);
 
-} catch (Exception $e) {
-    http_response_code($e->getCode() ?: 500);
-    echo json_encode([
-        "status" => "Failed",
-        "message" => $e->getMessage()
-    ]);
+ } catch (Throwable $e) {
+    otNumAdminError($e,'Client creation failed.');
     exit;
 }
-?>

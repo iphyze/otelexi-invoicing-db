@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
+require_once __DIR__ . '/../../utils/documentNumberingAdmin.php';
 
 /**
  * PUT /clients/update
@@ -40,6 +41,7 @@ try {
         throw new Exception("A valid Client ID is required.", 400);
     }
     $clientId = (int)$data['id'];
+    $numbering = array_key_exists('document_numbering',$data) ? otNumAdminPayload($data['document_numbering']) : null;
     unset($data['id']); // Remove ID from the data array so it doesn't get updated as a column
     if (array_key_exists('is_active', $data)) {
         if (is_bool($data['is_active'])) $data['is_active'] = (int) $data['is_active'];
@@ -106,7 +108,7 @@ try {
         $types .= is_int($value) ? "i" : "s";
     }
 
-    if (empty($updateFields)) {
+    if (empty($updateFields) && $numbering === null) {
         throw new Exception("No valid fields provided for update.", 400);
     }
 
@@ -140,35 +142,18 @@ try {
     // -------------------------------------------------------
     // 4. Execute Update
     // -------------------------------------------------------
-    $sql = "UPDATE clients SET " . implode(", ", $updateFields) . " WHERE id = ?";
-    
-    $updateStmt = $conn->prepare($sql);
-    if (!$updateStmt) {
-        error_log("DB Prepare Error (Update Client): " . $conn->error);
-        throw new Exception("Failed to prepare client update.", 500);
-    }
-
-    // Append the Client ID to the parameters for the WHERE clause
-    $params[] = $clientId;
-    $types .= "i";
-
-    $updateStmt->bind_param($types, ...$params);
-
-    if (!$updateStmt->execute()) {
-        // Catch database-level unique constraint violations just in case
-        if ($updateStmt->errno === 1062) {
-            throw new Exception("A duplicate record matching these details already exists.", 409);
+    OtNumberingTransaction::run($conn,function($tx) use ($conn,$clientId,$loggedInUserId,$numbering,$updateFields,$params,$types) {
+        if (!otNumRow($conn,'SELECT id FROM clients WHERE id=? FOR UPDATE',[$clientId])) throw new RuntimeException('Client not found.',404);
+        if ($updateFields) {
+            $sql = "UPDATE clients SET " . implode(", ", $updateFields) . " WHERE id = ?";
+            $updateStmt = $conn->prepare($sql);
+            $params[]=$clientId;
+            $updateStmt->bind_param($types.'i',...$params);
+            if (!$updateStmt->execute()) throw new RuntimeException('Failed to update client.',500);
+            $updateStmt->close();
         }
-        error_log("DB Execute Error (Update Client): " . $updateStmt->error);
-        throw new Exception("Failed to update client in the database.", 500);
-    }
-
-    // Check if any rows were actually affected
-    if ($updateStmt->affected_rows === 0) {
-        throw new Exception("No changes were made. The client data might be identical to what was submitted.", 200);
-    }
-    
-    $updateStmt->close();
+        if ($numbering !== null) otNumApplyClient($conn,$tx,$loggedInUserId,$clientId,$numbering);
+    });
 
     // -------------------------------------------------------
     // 5. Fetch & Return Updated Client + Contacts
@@ -226,12 +211,6 @@ try {
         "data"    => $formattedClient
     ]);
 
-} catch (Exception $e) {
-    error_log("Update Client Error: " . $e->getMessage());
-    http_response_code($e->getCode() ?: 500);
-    echo json_encode([
-        "status"  => "failed",
-        "message" => $e->getMessage()
-    ]);
+ } catch (Throwable $e) {
+    otNumAdminError($e,'Client update failed.');
 }
-?>

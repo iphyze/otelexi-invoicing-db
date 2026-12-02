@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../includes/connection.php';
 require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
+require_once __DIR__ . '/../../utils/documentNumberingAdmin.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
@@ -79,9 +80,11 @@ try {
     // -------------------------------------------------------
     // 2. Header-level fields
     // -------------------------------------------------------
-    $issueDate = isset($data['issue_date']) && DateTime::createFromFormat('Y-m-d', trim($data['issue_date']))
-        ? trim($data['issue_date'])
-        : date('Y-m-d');
+    if (array_key_exists('issue_date', $data) && !is_string($data['issue_date'])) {
+        throw new InvalidArgumentException('Invalid issue date.',422);
+    }
+    $issueDate = isset($data['issue_date']) ? trim($data['issue_date']) : date('Y-m-d');
+    otNumberingYear($issueDate);
 
     $currency     = isset($data['currency']) ? strtoupper(trim($data['currency'])) : null;
     $exchangeRate = 1.0000;
@@ -241,39 +244,10 @@ try {
     // -------------------------------------------------------
     // 6. Transaction: sequence, header, items, log
     // -------------------------------------------------------
-    $conn->begin_transaction();
+    $numberingTx = OtNumberingTransaction::begin($conn);
 
     try {
-        $currentYear = (int)date('Y');
-
-        $seqCheck = $conn->prepare("
-            SELECT id, last_sequence
-            FROM document_number_sequences
-            WHERE doc_type = 'invoice' AND year = ?
-            FOR UPDATE
-        ");
-        $seqCheck->bind_param("i", $currentYear);
-        $seqCheck->execute();
-        $seqResult = $seqCheck->get_result();
-
-        if ($seqResult->num_rows > 0) {
-            $seqRow       = $seqResult->fetch_assoc();
-            $nextSequence = (int)$seqRow['last_sequence'] + 1;
-            $seqId        = (int)$seqRow['id'];
-            $seqUpdate    = $conn->prepare("UPDATE document_number_sequences SET last_sequence = ? WHERE id = ?");
-            $seqUpdate->bind_param("ii", $nextSequence, $seqId);
-            $seqUpdate->execute();
-            $seqUpdate->close();
-        } else {
-            $nextSequence = 1;
-            $seqInsert    = $conn->prepare("INSERT INTO document_number_sequences (doc_type, year, last_sequence) VALUES ('invoice', ?, ?)");
-            $seqInsert->bind_param("ii", $currentYear, $nextSequence);
-            $seqInsert->execute();
-            $seqInsert->close();
-        }
-        $seqCheck->close();
-
-        $invoiceNumber = "INV/" . $currentYear . "/" . str_pad($nextSequence, 3, '0', STR_PAD_LEFT);
+        $invoiceNumber = $numberingTx->allocate($loggedInUserId, $clientId, 'invoice', $issueDate);
 
         // INSERT invoices
         // Bound params (18): invoice_number, client_id, created_by,
@@ -372,7 +346,7 @@ try {
         $logStmt->execute();
         $logStmt->close();
 
-        $conn->commit();
+        $numberingTx->commit();
 
         createNotificationSafe($conn, [
             'user_ids' => [$loggedInUserId],
@@ -413,14 +387,13 @@ try {
             ]
         ]);
 
-    } catch (Exception $e) {
-        $conn->rollback();
+    } catch (Throwable $e) {
+        $numberingTx->rollback();
         throw $e;
     }
 
-} catch (Exception $e) {
+} catch (Throwable $e) {
     error_log("Create Invoice Error: " . $e->getMessage());
-    http_response_code($e->getCode() ?: 500);
-    echo json_encode(["status" => "failed", "message" => $e->getMessage()]);
+    otNumAdminError($e, 'Document operation failed. Please try again.');
 }
 ?>
