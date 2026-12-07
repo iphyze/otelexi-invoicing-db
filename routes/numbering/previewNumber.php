@@ -48,6 +48,15 @@ try {
         $floor=otNumReadFloor($conn,$custom?$client:0,$type,$custom?otNumberingPeriod($profile['rollover'],$year):$year);
         $next=$floor['next'];
         $result=['number'=>$next===null?null:otNumberingFormat($type,$custom?$config['code']:null,$year,$next),'mode'=>$profile['mode'],'issue_date'=>$date];
+        if ($source===null && array_key_exists('manual_document_number',$_GET)) {
+            try {
+                $manual=otNumberingValidateManual($conn,$_GET['manual_document_number'],$type,$custom?$config['code']:null,$year,$floor['floor']);
+                $result['manual_validation']=['valid'=>true,'number'=>$manual['number'],'skipped'=>$manual['skipped']];
+            } catch (Throwable $e) {
+                if (!in_array((int)$e->getCode(),[409,422],true)) throw $e;
+                $result['manual_validation']=['valid'=>false,'message'=>$e->getMessage()];
+            }
+        }
         $conn->commit();
     } catch(Throwable $e) { $conn->rollback(); throw $e; }
     echo json_encode(['status'=>'success','data'=>$result],JSON_THROW_ON_ERROR);

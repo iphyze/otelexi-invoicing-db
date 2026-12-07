@@ -265,7 +265,7 @@ try {
     $numberingTx = OtNumberingTransaction::begin($conn);
 
     try {
-        $quotationNumber = $numberingTx->allocate($loggedInUserId, $clientId, 'quotation', $issueDate);
+        $quotationNumber = $numberingTx->allocate($loggedInUserId, $clientId, 'quotation', $issueDate, $data['manual_document_number'] ?? null);
 
         // -------------------------------------------------------
         // 7. Insert Quotation

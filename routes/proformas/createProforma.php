@@ -246,7 +246,7 @@ try {
     $numberingTx = OtNumberingTransaction::begin($conn);
 
     try {
-        $proformaNumber = $numberingTx->allocate($loggedInUserId, $clientId, 'proforma', $issueDate);
+        $proformaNumber = $numberingTx->allocate($loggedInUserId, $clientId, 'proforma', $issueDate, $data['manual_document_number'] ?? null);
 
         // proforma_invoices INSERT — 16 bound params
         // s i i i s s s d d s d d d d d s  → 'draft' literal at end

@@ -86,6 +86,46 @@ function otNumRow(mysqli $db, string $sql, array $params = []): ?array
     try { return $result->fetch_assoc(); } finally { $result->free(); }
 }
 
+/** A manual entry is a full document number, not a new numbering profile.
+ * Normalize only case and surrounding whitespace. Keep the canonical series format. */
+function otNumberingManualInput(mixed $input): string
+{
+    if (!is_string($input) || strlen($input) > 100) throw new InvalidArgumentException('Enter a valid document number.',422);
+    $number = strtoupper(trim($input));
+    if (!preg_match('~\A[A-Z0-9/]{1,50}\z~', $number)) throw new InvalidArgumentException('Enter a document number using letters, digits and slashes only.',422);
+    return $number;
+}
+
+/** Shared by the read-only availability check and the transactional allocator.
+ * The caller must hold the series lock for allocations; the preview is advisory. */
+function otNumberingValidateManual(mysqli $db, mixed $input, string $type, ?string $code, int $year, int $floor, bool $locked = false): array
+{
+    $number = otNumberingManualInput($input);
+    $suffix = $locked ? ' FOR UPDATE' : '';
+    // The ledger includes retired documents, even when the business row is gone.
+    if (otNumRow($db, 'SELECT document_number FROM document_numbering_history WHERE document_number=?'.$suffix, [$number])) {
+        throw new RuntimeException('This document number already exists or has previously been allocated. Choose another number.',409);
+    }
+    // Also check the live register defensively (e.g. an incomplete historical backfill).
+    $table = match($type) { 'quotation'=>'quotations', 'proforma'=>'proforma_invoices', 'invoice'=>'invoices', default=>throw new InvalidArgumentException('Unsupported document type.',422) };
+    $field = $type.'_number';
+    if (otNumRow($db, "SELECT id FROM $table WHERE $field=?".$suffix, [$number])) {
+        throw new RuntimeException('This document number already exists. Choose another number.',409);
+    }
+    $prefix = otNumberingPrefix($type).'/'.($code===null?'':otNumberingCode($code).'/').$year.'/';
+    if (!preg_match('~\A'.preg_quote($prefix,'~').'([0-9]{3,10})\z~', $number, $matches)) {
+        throw new InvalidArgumentException('Use the configured numbering format: '.$prefix.'001 (with your desired sequence).',422);
+    }
+    $sequence = (int)$matches[1];
+    if ($sequence < 1 || $sequence > OT_NUMBERING_MAX || otNumberingFormat($type,$code,$year,$sequence)!==$number) {
+        throw new InvalidArgumentException('Invalid sequence. Use at least three digits without unnecessary leading zeros, within the sequence limit.',422);
+    }
+    if ($sequence <= $floor) {
+        throw new RuntimeException($floor>=OT_NUMBERING_MAX?'This document series is exhausted.':'This sequence has already been allocated or reserved. The minimum next number is '.otNumberingFormat($type,$code,$year,$floor+1).'.',409);
+    }
+    return ['number'=>$number,'sequence'=>$sequence,'skipped'=>$sequence-$floor-1];
+}
+
 // The wrapper owns start/commit and prevents accidental autocommit allocations.
 // Do not nest it or call it from an existing transaction; the context is valid
 // only inside the callback.
@@ -246,15 +286,25 @@ final class OtNumberingTransaction
 
     /** Called only by authorized document-create/conversion routes after their
      * existing module/ownership validation; no numbering-admin grant required. */
-    public function allocate(int $actor,int $client,string $type,string $issueDate): string
+    public function allocate(int $actor,int $client,string $type,string $issueDate,mixed $manualNumber = null): string
     {
         if ($actor <= 0) throw new InvalidArgumentException('Invalid allocation actor.',401);
         $year = otNumberingYear($issueDate);
         [$scope,$code,$period] = $this->series($client,$type,$year);
-        $next = otNumberingNext($this->lockFloor($scope,$type,$period));
-        $number = otNumberingFormat($type,$code,$year,$next);
+        $floor = $this->lockFloor($scope,$type,$period);
+        if ($manualNumber !== null) {
+            $manual = otNumberingValidateManual($this->db,$manualNumber,$type,$code,$year,$floor,true);
+            $next = $manual['sequence'];
+            $number = $manual['number'];
+        } else {
+            $next = otNumberingNext($floor);
+            $number = otNumberingFormat($type,$code,$year,$next);
+        }
         otNumQuery($this->db,'INSERT INTO document_numbering_history (document_number,doc_type,client_id,scope_id,client_code,issue_year,period_year,sequence_no,source,allocated_by) VALUES (?,?,?,?,?,?,?,?,\'allocated\',?)',[$number,$type,$client,$scope,$code,$year,$period,$next,$actor]);
         $this->writeFloor($scope,$type,$period,$next);
+        if ($manualNumber !== null) {
+            $this->audit($actor,$client,'manual_allocated',['type'=>$type,'number'=>$number,'scope_id'=>$scope,'period_year'=>$period,'before_floor'=>$floor,'after_floor'=>$next,'skipped'=>$next-$floor-1]);
+        }
         return $number;
     }
 
