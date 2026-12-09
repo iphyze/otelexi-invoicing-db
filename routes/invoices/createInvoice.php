@@ -243,7 +243,7 @@ try {
     $numberingTx = OtNumberingTransaction::begin($conn);
 
     try {
-        $invoiceNumber = $numberingTx->allocate($loggedInUserId, $clientId, 'invoice', $issueDate, $data['manual_document_number'] ?? null);
+        $invoiceNumber = $numberingTx->allocate($loggedInUserId, $clientId, 'invoice', $issueDate, $data['manual_document_number'] ?? null, ($data['confirm_historical_number'] ?? false) === true);
 
         // INSERT invoices
         // Bound params (18): invoice_number, client_id, created_by,

@@ -24,9 +24,9 @@ try {
         appRequirePermission($access,'document_numbering.view_history');
         // Separate tabs/feeds for allocations and configuration events. No unrelated audit details.
         if (($_GET['feed']??'allocations')==='changes') {
-            $condition=$client===0?'model_id IS NULL':'model_id=?';
-            $params=$client===0?[$offset]:[$client,$offset];
-            $rows=otNumRows($conn,"SELECT a.id,a.action,a.properties,a.created_at,u.name AS actor FROM activity_log a LEFT JOIN users u ON u.id=a.user_id WHERE a.model_type='DocumentNumbering' AND a.".$condition." ORDER BY a.id DESC LIMIT 26 OFFSET ?",$params);
+            $condition=$client===0?'model_id IS NULL':"(model_id=? OR (action='document_numbering.flexible_allocated' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(properties),properties,'{}'),'$.client_id')) AS UNSIGNED)=?))";
+            $params=$client===0?[$offset]:[$client,$client,$offset];
+            $rows=otNumRows($conn,"SELECT a.id,a.action,a.properties,a.created_at,u.name AS actor FROM activity_log a LEFT JOIN users u ON u.id=a.user_id WHERE a.model_type='DocumentNumbering' AND ".$condition." ORDER BY a.id DESC LIMIT 26 OFFSET ?",$params);
         } elseif (($_GET['feed']??'allocations')==='allocations') {
             $condition=$client===0?'h.scope_id=0':'h.client_id=?';
             $params=$client===0?[$offset]:[$client,$offset];

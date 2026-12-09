@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/documentNumberingAdmin.php';
 require_once __DIR__ . '/../../utils/documentTotals.php';
+require_once __DIR__ . '/../../utils/documentConversionNumber.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
@@ -350,7 +351,7 @@ try {
         if ((int)$lockedQuotation['client_id'] !== (int)$quotation['client_id']) {
             throw new RuntimeException('Source client changed. Reload the document and retry.', 409);
         }
-        $invoiceNumber = $numberingTx->allocate($loggedInUserId, (int)$lockedQuotation['client_id'], 'invoice', $issueDate);
+        $invoiceNumber = otConversionNumber($numberingTx, $loggedInUserId, $lockedQuotation, 'quotation', 'invoice', $issueDate, $data);
 
         // Insert invoice
         // Columns (19 ?): invoice_number, quotation_id, client_id, created_by,

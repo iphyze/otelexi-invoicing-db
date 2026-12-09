@@ -4,6 +4,7 @@ require_once __DIR__.'/../../includes/connection.php';
 require_once __DIR__.'/../../includes/authMiddleware.php';
 require_once __DIR__.'/../../utils/documentNumberingAdmin.php';
 require_once __DIR__.'/../../utils/documentRenumber.php';
+require_once __DIR__.'/../../utils/documentConversionNumber.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 date_default_timezone_set('Africa/Lagos');
@@ -52,7 +53,7 @@ try {
             [$table,$permission,$all,$statuses]=$conversion;
             appRequirePermission($access,$permission);
             $id=otNumPositive($_GET['source_id']??null,'Source ID');
-            $record=otNumRow($conn,"SELECT client_id,created_by,status,expiry_date FROM $table WHERE id=?",[$id]);
+            $record=otNumRow($conn,"SELECT client_id,created_by,status,expiry_date,{$source}_number AS source_number FROM $table WHERE id=?",[$id]);
             if (!$record) throw new RuntimeException('Source document not found.',404);
             if (!appHasPermission($access,$all) && (int)$record['created_by']!==$actor) throw new RuntimeException('You cannot convert this document.',403);
             if (!in_array($record['status'],$statuses,true) || ($record['status']==='sent' && !empty($record['expiry_date']) && $record['expiry_date']<date('Y-m-d'))) throw new RuntimeException('Source document is not eligible for conversion.',409);
@@ -63,13 +64,19 @@ try {
         $custom=$profile['mode']==='custom';
         if ($custom && $config['code']===null) throw new RuntimeException('Client numbering code is missing.');
         $floor=otNumReadFloor($conn,$custom?$client:0,$type,$custom?otNumberingPeriod($profile['rollover'],$year):$year);
-        $next=$floor['next'];
-        $result=['number'=>$next===null?null:otNumberingFormat($type,$custom?$config['code']:null,$year,$next),'mode'=>$profile['mode'],'issue_date'=>$date];
-        if ($source===null && array_key_exists('manual_document_number',$_GET)) {
+        $candidate=otNumberingAvailableAutomatic($conn,$type,$custom?$config['code']:null,$year,$floor['floor'],$custom?$client:0,$custom?otNumberingPeriod($profile['rollover'],$year):$year);
+        $result=['number'=>$candidate['number']??null,'mode'=>$profile['mode'],'issue_date'=>$date];
+        if ($source!==null) {
+            $result['source_number']=$record['source_number'];
+            $result['linked_number']=otLinkedNumber($record['source_number'],$source,$type);
+        }
+        if (array_key_exists('manual_document_number',$_GET)) {
             try {
                 if ($editRecord !== null) otDocumentRenumberGuard($conn,$type,$editRecord,['client_id'=>$client,'issue_date'=>$date]);
-                $manual=otNumberingValidateManual($conn,$_GET['manual_document_number'],$type,$custom?$config['code']:null,$year,$floor['floor']);
-                $result['manual_validation']=['valid'=>true,'number'=>$manual['number'],'skipped'=>$manual['skipped']];
+                // The flexible validator takes a boolean locking flag, not scope/period.
+                // This endpoint is read-only; allocation repeats validation under write locks.
+                $manual=otNumberingValidateManual($conn,$_GET['manual_document_number'],$type,$custom?$config['code']:null,$year,$floor['floor'],false);
+                $result['manual_validation']=['valid'=>true,'number'=>$manual['number'],'skipped'=>$manual['skipped'],'historical'=>$manual['historical'],'can_reuse_history'=>appHasPermission($access,'document_numbering.advance_sequence')];
             } catch (Throwable $e) {
                 if (!in_array((int)$e->getCode(),[409,422],true)) throw $e;
                 $result['manual_validation']=['valid'=>false,'message'=>$e->getMessage()];

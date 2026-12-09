@@ -1,5 +1,5 @@
 <?php
-require_once __DIR__.'/documentNumbering.php';
+require_once __DIR__.'/documentNumberOnly.php';
 /** Only drafts with no outstanding dependent records may be renumbered.
  * Original numbers and historical email/audit records are never rewritten. */
 function otDocumentRenumberGuard(mysqli $db, string $type, array $existing, array $changes, bool $locked = false): void {
@@ -22,7 +22,7 @@ function otDocumentRenumberGuard(mysqli $db, string $type, array $existing, arra
     }
 }
 /** Called inside the same numbering transaction as the authorized draft update.
- * No reuse of original or retired numbers, no counter rollback on renumbering. */
+ * Flexible references are allowed, with explicit confirmation for historical reuse. */
 function otDocumentRenumber(mysqli $db, OtNumberingTransaction $tx, int $actor, string $type, array $existing, array $changes): string {
     $field=$type.'_number'; $old=(string)$existing[$field];
     otNumberingGuardEdit($existing,$changes,$type);
@@ -35,10 +35,7 @@ function otDocumentRenumber(mysqli $db, OtNumberingTransaction $tx, int $actor, 
     otDocumentRenumberGuard($db,$type,$existing,$changes,true);
     $client=(int)($changes['client_id']??$existing['client_id']);
     $date=trim($changes['issue_date']??$existing['issue_date']);
-    // The original number must already be reserved (migration completed).
-    $reservation=otNumRow($db,'SELECT document_number FROM document_numbering_history WHERE document_number=?',[$old]);
-    if (!$reservation) throw new RuntimeException('Original number is missing from numbering history. Contact an administrator before renumbering.',409);
-    $new=$tx->allocate($actor,$client,$type,$date,$requested);
-    otNumQuery($db,'INSERT INTO activity_log (user_id,action,model_type,model_id,description,properties) VALUES (?,?,?,?,?,?)',[$actor,$type.'.renumbered',match($type){'quotation'=>'Quotation','proforma'=>'Proforma','invoice'=>'Invoice'},(int)$existing['id'],"Document number changed from $old to $new",json_encode(['before'=>$old,'after'=>$new,'reason'=>$reason,'client_id'=>$client],JSON_THROW_ON_ERROR)]);
+    $new=$tx->allocate($actor,$client,$type,$date,$requested,($changes['confirm_historical_number']??false)===true);
+    otNumberingAuditNumberChange($db,$actor,$type,$existing,$new,$reason);
     return $new;
 }

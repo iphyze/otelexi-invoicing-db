@@ -16,7 +16,8 @@ function otNumRows(mysqli $db,string $sql,array $params=[]): array {
     if (!($result instanceof mysqli_result)) throw new RuntimeException('Numbering read failed.');
     try {return $result->fetch_all(MYSQLI_ASSOC);} finally {$result->free();}
 }
-// Configuration version intentionally excludes counters: allocation may continue while an editor is open.
+// Configuration version intentionally excludes counters; explicitly edited counters
+// are compared separately using expected_floor inside the allocation lock.
 // Mutations read under the same client lock used by the allocator; stale configuration edits fail.
 function otNumConfiguration(mysqli $db,int $client,bool $lock=false): array {
     $suffix=$lock?' FOR UPDATE':'';
@@ -33,7 +34,7 @@ function otNumReadFloor(mysqli $db,int $scope,string $type,int $period): array {
     $floor=(int)(otNumRow($db,'SELECT last_sequence FROM document_numbering_sequences WHERE scope_id=? AND doc_type=? AND period_year=?',[$scope,$type,$period])['last_sequence']??0);
     $last=(int)(otNumRow($db,'SELECT sequence_no FROM document_numbering_history WHERE scope_id=? AND doc_type=? AND period_year=? ORDER BY sequence_no DESC LIMIT 1',[$scope,$type,$period])['sequence_no']??0);
     $legacy=$scope===0?(int)(otNumRow($db,'SELECT last_sequence FROM document_number_sequences WHERE doc_type=? AND year=?',[$type,$period])['last_sequence']??0):0;
-    $floor=max($floor,$last,$legacy);
+    $floor=max($floor,$legacy);
     return ['floor'=>$floor,'highest_recorded'=>$last,'next'=>$floor>=OT_NUMBERING_MAX?null:otNumberingNext($floor)];
 }
 function otNumAdminSnapshot(mysqli $db,int $client,int $year): array {
@@ -44,8 +45,12 @@ function otNumAdminSnapshot(mysqli $db,int $client,int $year): array {
         $shared=otNumReadFloor($db,0,$type,$year);
         $custom=$client>0?otNumReadFloor($db,$client,$type,otNumberingPeriod($p['rollover'],$year)):['floor'=>0,'highest_recorded'=>0,'next'=>1];
         if ($p['mode']==='custom' && $state['code']===null) throw new RuntimeException('Client-specific numbering has no valid code.');
-        $effective=$p['mode']==='custom'?$custom:$shared;
-        $series[$type]=$p+['standard'=>$shared,'custom'=>$custom,'preview'=>$effective['next']===null?null:otNumberingFormat($type,$p['mode']==='custom'?$state['code']:null,$year,$effective['next'])];
+        $sharedCandidate=otNumberingAvailableAutomatic($db,$type,null,$year,$shared['floor'],0,$year);
+        $shared['available_number']=$sharedCandidate['number']??null;
+        $customCandidate=$client>0 && $state['code']!==null?otNumberingAvailableAutomatic($db,$type,$state['code'],$year,$custom['floor'],$client,otNumberingPeriod($p['rollover'],$year)):null;
+        $custom['available_number']=$customCandidate['number']??null;
+        $candidate=$p['mode']==='custom'?$customCandidate:$sharedCandidate;
+        $series[$type]=$p+['standard'=>$shared,'custom'=>$custom,'preview'=>$candidate['number']??null];
     }
     return ['client_id'=>$client,'year'=>$year,'code'=>$state['code'],'version'=>$state['version'],'series'=>$series];
 }
@@ -61,11 +66,14 @@ function otNumAdminPayload(mixed $input): array {
     foreach(OT_NUM_TYPES as $type) {
         if (!array_key_exists($type,$series)) continue;
         $p=$series[$type];
-        if (!is_array($p) || !$p || array_diff(array_keys($p),['mode','rollover','next'])) throw new InvalidArgumentException('Invalid series changes.',422);
+        if (!is_array($p) || !$p || array_diff(array_keys($p),['mode','rollover','next','expected_floor'])) throw new InvalidArgumentException('Invalid series changes.',422);
         if (array_key_exists('mode',$p) || array_key_exists('rollover',$p)) {
             if (!in_array($p['mode']??null,['standard','custom'],true) || !in_array($p['rollover']??null,['annual','continuous'],true)) throw new InvalidArgumentException('Invalid numbering mode or rollover.',422);
         }
         if (array_key_exists('next',$p)) $p['next']=otNumPositive($p['next'],'Next sequence');
+        if (array_key_exists('expected_floor',$p)) {
+            if (!isset($p['next']) || !is_int($p['expected_floor']) || $p['expected_floor']<0 || $p['expected_floor']>OT_NUMBERING_MAX) throw new InvalidArgumentException('Invalid sequence version.',422);
+        }
         $out['series'][$type]=$p;
     }
     if (!isset($out['code']) && !$out['series']) throw new InvalidArgumentException('No numbering changes requested.',422);
@@ -81,14 +89,14 @@ function otNumApplyClient(mysqli $db,OtNumberingTransaction $tx,int $actor,int $
     if (isset($payload['code'])) $tx->setCode($actor,$client,$payload['code'],$payload['reason']);
     foreach($payload['series'] as $type=>$p) {
         if (isset($p['mode'])) $tx->configure($actor,$client,$type,$p['mode'],$p['rollover'],$payload['reason']);
-        if (isset($p['next'])) $tx->advanceClient($actor,$client,$type,$payload['year'].'-01-01',$p['next'],$payload['reason']);
+        if (isset($p['next'])) $tx->advanceClient($actor,$client,$type,$payload['year'].'-01-01',$p['next'],$payload['reason'],$p['expected_floor']??null);
     }
 }
 function otNumApplyCompany(OtNumberingTransaction $tx,int $actor,array $payload): void {
     if (isset($payload['code']) || $payload['version']!==null) throw new InvalidArgumentException('Company numbering does not use client codes.',422);
     foreach($payload['series'] as $type=>$p) {
-        if (array_keys($p)!==['next']) throw new InvalidArgumentException('Only the next shared sequence can be advanced.',422);
-        $tx->advanceCompany($actor,$type,$payload['year'].'-01-01',$p['next'],$payload['reason']);
+        if (!isset($p['next']) || array_diff(array_keys($p),['next','expected_floor'])) throw new InvalidArgumentException('Only the next shared sequence can be adjusted.',422);
+        $tx->advanceCompany($actor,$type,$payload['year'].'-01-01',$p['next'],$payload['reason'],$p['expected_floor']??null);
     }
 }
 function otNumAdminError(Throwable $e, string $fallback='Numbering operation failed.'): void {

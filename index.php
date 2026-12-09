@@ -185,6 +185,8 @@ $routes = [
     'POST /inventory/adjustments'    => 'routes/inventory/adjustStock.php',
 
     // Administration and audit controls (Super Admin only)
+    'GET /documents/number-change' => 'routes/numbering/changeNumber.php',
+    'PUT /documents/number-change' => 'routes/numbering/changeNumber.php',
     'GET /documents/number-preview' => 'routes/numbering/previewNumber.php',
     'GET /admin/document-numbering' => 'routes/numbering/getNumbering.php',
     'PUT /admin/document-numbering' => 'routes/numbering/updateNumbering.php',

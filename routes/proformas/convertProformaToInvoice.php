@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/documentNumberingAdmin.php';
 require_once __DIR__ . '/../../utils/documentTotals.php';
+require_once __DIR__ . '/../../utils/documentConversionNumber.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 require_once __DIR__ . '/../../cron/notificationHelper.php';
 
@@ -375,7 +376,7 @@ try {
         if ((int)$lockedProforma['client_id'] !== (int)$proforma['client_id']) {
             throw new RuntimeException('Source client changed. Reload the document and retry.', 409);
         }
-        $invoiceNumber = $numberingTx->allocate($loggedInUserId, (int)$lockedProforma['client_id'], 'invoice', $issueDate);
+        $invoiceNumber = otConversionNumber($numberingTx, $loggedInUserId, $lockedProforma, 'proforma', 'invoice', $issueDate, $data);
 
         $clientIdVar = (int)$proforma['client_id'];
 

@@ -260,7 +260,7 @@ try {
     $numberingTx = OtNumberingTransaction::begin($conn);
 
     try {
-        $quotationNumber = $numberingTx->allocate($loggedInUserId, $clientId, 'quotation', $issueDate, $data['manual_document_number'] ?? null);
+        $quotationNumber = $numberingTx->allocate($loggedInUserId, $clientId, 'quotation', $issueDate, $data['manual_document_number'] ?? null, ($data['confirm_historical_number'] ?? false) === true);
 
         // -------------------------------------------------------
         // 7. Insert Quotation
