@@ -237,13 +237,7 @@ try {
         throw new Exception("Percentage discount must be between 0 and 100.", 422);
     }
 
-    $discountAmount = 0.00;
-    if ($discountType === 'percentage' && $discountValue > 0) {
-        $discountAmount = round($calculatedSubtotal * ($discountValue / 100), 2);
-    }
-
-    $taxableAmount = round($calculatedSubtotal - $discountAmount, 2);
-    $totalAmount   = round($taxableAmount + $calculatedTaxAmount, 2);
+    [$calculatedSubtotal, $discountAmount, $taxableAmount, $calculatedTaxAmount, $totalAmount] = otDocumentTotals($finalItems, $discountType, $discountValue);
 
     // Currency and exchange rate (use quotation's)
     $currency     = $quotation['currency'];
@@ -271,7 +265,7 @@ try {
         // Lock the source quotation so two conversion requests cannot create
         // multiple downstream documents from the same quotation.
         $sourceLockStmt = $conn->prepare("
-            SELECT client_id, bank_details, tax_identifiers, status, created_by, expiry_date
+            SELECT client_id, bank_details, tax_identifiers, status, created_by, quotation_number, updated_at, expiry_date
             FROM quotations
             WHERE id = ?
             FOR UPDATE
@@ -342,6 +336,9 @@ try {
             throw new Exception("Unauthorized: You can only convert your own quotations.", 403);
         }
 
+        if ($lockedQuotation['quotation_number'] !== $quotation['quotation_number'] || $lockedQuotation['updated_at'] !== $quotation['updated_at']) {
+            throw new RuntimeException('Source document changed. Reload the document and retry.',409);
+        }
         if ((int)$lockedQuotation['client_id'] !== (int)$quotation['client_id']) {
             throw new RuntimeException('Source client changed. Reload the document and retry.', 409);
         }

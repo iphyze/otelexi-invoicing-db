@@ -251,13 +251,7 @@ try {
     // -------------------------------------------------------
     // 5. Calculate Document Totals
     // -------------------------------------------------------
-    $discountAmount = 0.00;
-    if ($discountType === 'percentage' && $discountValue > 0) {
-        $discountAmount = round($calculatedSubtotal * ($discountValue / 100), 2);
-    }
-
-    $taxableAmount = round($calculatedSubtotal - $discountAmount, 2);
-    $totalAmount = round($taxableAmount + $calculatedTaxAmount, 2);
+    [$calculatedSubtotal, $discountAmount, $taxableAmount, $calculatedTaxAmount, $totalAmount] = otDocumentTotals($validatedItems, $discountType, $discountValue);
 
     // -------------------------------------------------------
     // 6. Generate Document Number (Inside Transaction)

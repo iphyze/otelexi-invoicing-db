@@ -5,6 +5,8 @@ require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/documentNumbering.php';
+require_once __DIR__ . '/../../utils/documentTotals.php';
+require_once __DIR__ . '/../../utils/documentRenumber.php';
 
 /**
  * PUT /quotations/{id}
@@ -51,7 +53,7 @@ try {
     // -------------------------------------------------------
     // 2. Verify Quotation Exists & Is Draft
     // -------------------------------------------------------
-    $conn->begin_transaction();
+    $numberingTx = OtNumberingTransaction::begin($conn);
     $quotationCheck = $conn->prepare("
         SELECT q.*, c.company_name AS client_name, c.currency AS client_currency
         FROM quotations q
@@ -263,33 +265,15 @@ try {
     // -------------------------------------------------------
     // 5. Calculate Totals
     // -------------------------------------------------------
-    $calculatedSubtotal = 0.00;
-    $calculatedTaxAmount = 0.00;
-
-    if ($hasItemsUpdate) {
-        foreach ($validatedItems as $item) {
-            $calculatedSubtotal += $item['line_total'];
-            $calculatedTaxAmount += $item['tax_amount'];
-        }
-    } else {
-        // Use existing totals if items not updated
-        $calculatedSubtotal = (float)$existingQuotation['subtotal'];
-        $calculatedTaxAmount = (float)$existingQuotation['tax_amount'];
-    }
-
     // Get discount values
     $discountType = isset($data['discount_type']) ? strtolower(trim($data['discount_type'])) : $existingQuotation['discount_type'];
     $discountValue = isset($data['discount_value']) ? (float)$data['discount_value'] : (float)$existingQuotation['discount_value'];
 
     if ($discountType === 'none') $discountValue = 0.00;
 
-    $discountAmount = 0.00;
-    if ($discountType === 'percentage' && $discountValue > 0) {
-        $discountAmount = round($calculatedSubtotal * ($discountValue / 100), 2);
-    }
-
-    $taxableAmount = round($calculatedSubtotal - $discountAmount, 2);
-    $totalAmount = round($taxableAmount + $calculatedTaxAmount, 2);
+    if (!$hasItemsUpdate) $validatedItems = otDocumentStoredItems($conn, 'quotation', $quotationId);
+    [$calculatedSubtotal, $discountAmount, $taxableAmount, $calculatedTaxAmount, $totalAmount] = otDocumentTotals($validatedItems, $discountType, $discountValue);
+    if (!$hasItemsUpdate) otDocumentStoreItemTaxes($conn, 'quotation', $validatedItems);
 
     // Always update calculated fields (includes discount fields to keep DB consistent)
     $updateFields[] = "`discount_type` = ?";
@@ -331,6 +315,12 @@ try {
     // -------------------------------------------------------
     // 6. Execute Updates (Transaction)
     // -------------------------------------------------------
+
+    $savedNumber = otDocumentRenumber($conn, $numberingTx, $loggedInUserId, 'quotation', $existingQuotation, $data);
+    if ($savedNumber !== $existingQuotation['quotation_number']) {
+        $updateFields[] = '`quotation_number` = ?';
+        $params[] = $savedNumber; $types .= 's';
+    }
 
     try {
         // Update quotation header
@@ -427,7 +417,7 @@ try {
 
         if (array_key_exists('bank_account_id', $data)) writeDocumentBank($conn, 'quotations', $quotationId, $data);
         writeDocumentTaxIdentifiers($conn, 'quotations', $quotationId, $data, null, true);
-        $conn->commit();
+        $numberingTx->commit();
 
         // -------------------------------------------------------
         // 8. Return Response
@@ -438,7 +428,7 @@ try {
             "message" => "Quotation updated successfully.",
             "data"    => [
                 "id"               => $quotationId,
-                "quotation_number" => $existingQuotation['quotation_number'],
+                "quotation_number" => $savedNumber,
                 "subtotal"         => $calculatedSubtotal,
                 "discount_amount"  => $discountAmount,
                 "taxable_amount"   => $taxableAmount,
@@ -447,16 +437,16 @@ try {
                 "item_count"       => $hasItemsUpdate ? count($validatedItems) : null
             ]
         ]);
-    } catch (Exception $e) {
-        $conn->rollback();
+    } catch (Throwable $e) {
+        if (isset($numberingTx)) $numberingTx->rollback();
         throw $e;
     }
-} catch (Exception $e) {
-    $conn->rollback();
+} catch (Throwable $e) {
+    if (isset($numberingTx)) $numberingTx->rollback();
     error_log("Update Quotation Error: " . $e->getMessage());
-    http_response_code($e->getCode() ?: 500);
+    http_response_code(in_array((int)$e->getCode(), [400,401,403,404,409,422,500], true) ? (int)$e->getCode() : (in_array((int)$e->getCode(),[1062,1205,1213],true) ? 409 : 500));
     echo json_encode([
         "status"  => "failed",
-        "message" => $e->getMessage()
+        "message" => in_array((int)$e->getCode(),[400,401,403,404,409,422],true) ? $e->getMessage() : (in_array((int)$e->getCode(),[1062,1205,1213],true) ? "A concurrent change or duplicate was detected. Reload and try again." : "Unable to update the document.")
     ]);
 }

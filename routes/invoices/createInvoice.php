@@ -226,12 +226,7 @@ try {
     // -------------------------------------------------------
     // 5. Document-level totals
     // -------------------------------------------------------
-    $discountAmount = ($discountType === 'percentage' && $discountValue > 0)
-        ? round($calculatedSubtotal * ($discountValue / 100), 2)
-        : 0.00;
-
-    $taxableAmount = round($calculatedSubtotal - $discountAmount, 2);
-    $totalAmount   = round($taxableAmount + $calculatedTaxAmount, 2);
+    [$calculatedSubtotal, $discountAmount, $taxableAmount, $calculatedTaxAmount, $totalAmount] = otDocumentTotals($validatedItems, $discountType, $discountValue);
     $balanceDue    = $totalAmount;
 
     // Snapshot legal footer

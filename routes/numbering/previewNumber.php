@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../../includes/connection.php';
 require_once __DIR__.'/../../includes/authMiddleware.php';
 require_once __DIR__.'/../../utils/documentNumberingAdmin.php';
+require_once __DIR__.'/../../utils/documentRenumber.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 date_default_timezone_set('Africa/Lagos');
@@ -19,7 +20,23 @@ try {
     $year=otNumberingYear($date);
     $conn->begin_transaction(MYSQLI_TRANS_START_READ_ONLY);
     try {
-        if ($source===null) {
+        $editId = $_GET['edit_id'] ?? null;
+        $editRecord = null;
+        if ($editId !== null) {
+            if ($source !== null) throw new InvalidArgumentException('Invalid preview context.',422);
+            appRequirePermission($access,$module.'.update');
+            $id=otNumPositive($editId,'Document ID');
+            $table=match($type){'quotation'=>'quotations','proforma'=>'proforma_invoices','invoice'=>'invoices'};
+            $editRecord=otNumRow($conn,"SELECT * FROM $table WHERE id=?",[$id]);
+            if (!$editRecord) throw new RuntimeException('Document not found.',404);
+            if (!appHasPermission($access,$module.'.view_all') && (int)$editRecord['created_by']!==$actor) throw new RuntimeException('You cannot edit this document.',403);
+            if ($editRecord['status']!=='draft') throw new RuntimeException('Only draft documents can be renumbered.',409);
+            $client=otNumPositive($_GET['client_id']??null,'Client ID');
+            $record=otNumRow($conn,'SELECT id,is_active FROM clients WHERE id=?',[$client]);
+            if (!$record || !(int)$record['is_active']) throw new RuntimeException('Active client not found.',404);
+            if (($_GET['expected_document_number']??null)!==$editRecord[$type.'_number']) throw new RuntimeException('Document number has changed. Reload the page.',409);
+            otNumberingGuardEdit($editRecord,['client_id'=>$client,'issue_date'=>$date],$type);
+        } elseif ($source===null) {
             appRequirePermission($access,$module.'.create');
             $client=otNumPositive($_GET['client_id']??null,'Client ID');
             $record=otNumRow($conn,'SELECT id,is_active FROM clients WHERE id=?',[$client]);
@@ -50,6 +67,7 @@ try {
         $result=['number'=>$next===null?null:otNumberingFormat($type,$custom?$config['code']:null,$year,$next),'mode'=>$profile['mode'],'issue_date'=>$date];
         if ($source===null && array_key_exists('manual_document_number',$_GET)) {
             try {
+                if ($editRecord !== null) otDocumentRenumberGuard($conn,$type,$editRecord,['client_id'=>$client,'issue_date'=>$date]);
                 $manual=otNumberingValidateManual($conn,$_GET['manual_document_number'],$type,$custom?$config['code']:null,$year,$floor['floor']);
                 $result['manual_validation']=['valid'=>true,'number'=>$manual['number'],'skipped'=>$manual['skipped']];
             } catch (Throwable $e) {

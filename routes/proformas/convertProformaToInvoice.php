@@ -234,12 +234,7 @@ try {
         throw new Exception("Percentage discount must be between 0 and 100.", 422);
     }
 
-    $discountAmount = ($discountType === 'percentage' && $discountValue > 0)
-        ? round($calculatedSubtotal * ($discountValue / 100), 2)
-        : 0.00;
-
-    $taxableAmount = round($calculatedSubtotal - $discountAmount, 2);
-    $totalAmount   = round($taxableAmount + $calculatedTaxAmount, 2);
+    [$calculatedSubtotal, $discountAmount, $taxableAmount, $calculatedTaxAmount, $totalAmount] = otDocumentTotals($finalItems, $discountType, $discountValue);
     $balanceDue    = $totalAmount;
 
     // Payment terms (override > client default)
@@ -279,7 +274,7 @@ try {
         // Lock the source proforma to prevent duplicate invoices when users
         // double-submit or two requests reach the API at the same time.
         $sourceLockStmt = $conn->prepare("
-            SELECT client_id, bank_details, tax_identifiers, status, created_by, quotation_id, expiry_date
+            SELECT client_id, bank_details, tax_identifiers, status, created_by, proforma_number, updated_at, quotation_id, expiry_date
             FROM proforma_invoices
             WHERE id = ?
             FOR UPDATE
@@ -373,6 +368,9 @@ try {
         // locked source row rather than the earlier unlocked snapshot.
         $linkedQuotationId = $lockedQuotationId;
 
+        if ($lockedProforma['proforma_number'] !== $proforma['proforma_number'] || $lockedProforma['updated_at'] !== $proforma['updated_at']) {
+            throw new RuntimeException('Source document changed. Reload the document and retry.',409);
+        }
         if ((int)$lockedProforma['client_id'] !== (int)$proforma['client_id']) {
             throw new RuntimeException('Source client changed. Reload the document and retry.', 409);
         }

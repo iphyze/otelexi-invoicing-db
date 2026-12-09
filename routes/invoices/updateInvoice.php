@@ -5,6 +5,8 @@ require_once __DIR__ . '/../../utils/documentBankAccounts.php';
 require_once __DIR__ . '/../../utils/documentTaxIdentifiers.php';
 require_once __DIR__ . '/../../includes/authMiddleware.php';
 require_once __DIR__ . '/../../utils/documentNumbering.php';
+require_once __DIR__ . '/../../utils/documentTotals.php';
+require_once __DIR__ . '/../../utils/documentRenumber.php';
 require_once __DIR__ . '/../../utils/paymentTerms.php';
 
 /**
@@ -61,7 +63,7 @@ try {
     // -------------------------------------------------------
     // 1. Verify invoice exists and is draft
     // -------------------------------------------------------
-    $conn->begin_transaction();
+    $numberingTx = OtNumberingTransaction::begin($conn);
     $checkStmt = $conn->prepare("
         SELECT i.*, c.company_name AS client_name, c.currency AS client_currency,
                c.payment_terms AS client_payment_terms
@@ -232,20 +234,9 @@ try {
     $newDiscountValue = isset($data['discount_value']) ? (float)$data['discount_value'] : (float)$existing['discount_value'];
     if ($newDiscountType === 'none') $newDiscountValue = 0.00;
 
-    if ($hasItemsUpdate) {
-        $calculatedSubtotal  = array_sum(array_column($validatedItems, 'line_total'));
-        $calculatedTaxAmount = array_sum(array_column($validatedItems, 'tax_amount'));
-    } else {
-        $calculatedSubtotal  = (float)$existing['subtotal'];
-        $calculatedTaxAmount = (float)$existing['tax_amount'];
-    }
-
-    $discountAmount = ($newDiscountType === 'percentage' && $newDiscountValue > 0)
-        ? round($calculatedSubtotal * ($newDiscountValue / 100), 2)
-        : 0.00;
-
-    $taxableAmount = round($calculatedSubtotal - $discountAmount, 2);
-    $totalAmount   = round($taxableAmount + $calculatedTaxAmount, 2);
+    if (!$hasItemsUpdate) $validatedItems = otDocumentStoredItems($conn, 'invoice', $invoiceId);
+    [$calculatedSubtotal, $discountAmount, $taxableAmount, $calculatedTaxAmount, $totalAmount] = otDocumentTotals($validatedItems, $newDiscountType, $newDiscountValue);
+    if (!$hasItemsUpdate) otDocumentStoreItemTaxes($conn, 'invoice', $validatedItems);
 
     // Recalculate due_date if issue_date or payment_terms changed
     $newIssueDate    = isset($data['issue_date']) ? trim($data['issue_date']) : $existing['issue_date'];
@@ -265,6 +256,12 @@ try {
     // -------------------------------------------------------
     // 5. Transaction
     // -------------------------------------------------------
+
+    $savedNumber = otDocumentRenumber($conn, $numberingTx, $loggedInUserId, 'invoice', $existing, $data);
+    if ($savedNumber !== $existing['invoice_number']) {
+        $updateFields[] = '`invoice_number` = ?';
+        $params[] = $savedNumber; $types .= 's';
+    }
 
     try {
         $sql        = "UPDATE invoices SET " . implode(", ", $updateFields) . " WHERE id = ?";
@@ -330,7 +327,7 @@ try {
 
         if (array_key_exists('bank_account_id', $data)) writeDocumentBank($conn, 'invoices', $invoiceId, $data);
         writeDocumentTaxIdentifiers($conn, 'invoices', $invoiceId, $data, null, true);
-        $conn->commit();
+        $numberingTx->commit();
 
         http_response_code(200);
         echo json_encode([
@@ -338,7 +335,7 @@ try {
             "message" => "Invoice updated successfully.",
             "data"    => [
                 "id"             => $invoiceId,
-                "invoice_number" => $existing['invoice_number'],
+                "invoice_number" => $savedNumber,
                 "due_date"       => $newDueDate,
                 "subtotal"       => $calculatedSubtotal,
                 "discount_amount"=> $discountAmount,
@@ -350,15 +347,15 @@ try {
             ]
         ]);
 
-    } catch (Exception $e) {
-        $conn->rollback();
+    } catch (Throwable $e) {
+        if (isset($numberingTx)) $numberingTx->rollback();
         throw $e;
     }
 
-} catch (Exception $e) {
-    $conn->rollback();
+} catch (Throwable $e) {
+    if (isset($numberingTx)) $numberingTx->rollback();
     error_log("Update Invoice Error: " . $e->getMessage());
-    http_response_code($e->getCode() ?: 500);
-    echo json_encode(["status" => "failed", "message" => $e->getMessage()]);
+    http_response_code(in_array((int)$e->getCode(), [400,401,403,404,409,422,500], true) ? (int)$e->getCode() : (in_array((int)$e->getCode(),[1062,1205,1213],true) ? 409 : 500));
+    echo json_encode(["status" => "failed", "message" => in_array((int)$e->getCode(),[400,401,403,404,409,422],true) ? $e->getMessage() : (in_array((int)$e->getCode(),[1062,1205,1213],true) ? "A concurrent change or duplicate was detected. Reload and try again." : "Unable to update the document.")]);
 }
 ?>

@@ -232,13 +232,7 @@ try {
     // -------------------------------------------------------
     // 5. Document-level totals
     // -------------------------------------------------------
-    $discountAmount = 0.00;
-    if ($discountType === 'percentage' && $discountValue > 0) {
-        $discountAmount = round($calculatedSubtotal * ($discountValue / 100), 2);
-    }
-
-    $taxableAmount = round($calculatedSubtotal - $discountAmount, 2);
-    $totalAmount   = round($taxableAmount + $calculatedTaxAmount, 2);
+    [$calculatedSubtotal, $discountAmount, $taxableAmount, $calculatedTaxAmount, $totalAmount] = otDocumentTotals($validatedItems, $discountType, $discountValue);
 
     // -------------------------------------------------------
     // 6. Transaction: generate number, insert header + items
