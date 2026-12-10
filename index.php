@@ -103,6 +103,7 @@ $routes = [
     'POST /products/create'  => 'routes/products/createProduct.php',
     'PUT /products/edit/{id}'  => 'routes/products/editProduct.php',
     'PUT /products/deactivate'  => 'routes/products/deactivateProduct.php',
+    'PUT /products/activate'    => 'routes/products/activateProduct.php',
     'DELETE /products/delete'  => 'routes/products/deleteProduct.php',
     'GET /products/low-stock'  => 'routes/products/lowStockProducts.php',
     'GET /products/search'  => 'routes/products/search.php',
